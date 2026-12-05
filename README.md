@@ -2,21 +2,24 @@
 
 Chrome Manifest V3 扩展：在观看**有字幕**的 YouTube 外语视频时，提前批量把字幕翻译成**简体中文**并与播放进度同步显示。
 
-当前版本：**0.6.0（个人使用 MVP）**  
+当前版本：**0.7.0**  
 已实现计划中的阶段 1–6 与阶段 8；**未实现阶段 7**（后端代理、账号、计费、共享缓存）。
 
 ## 功能概览
 
-- 拦截播放器自身的 `/api/timedtext` 请求获取整轨字幕（优先）；必要时尝试播放器 URL；再不行才降级为 DOM 当前字幕（无法预翻）。
-- 自动字幕去重、分句；译文回填时间轴；Shadow DOM 叠加层（描边 / 轻底色 / 经典底）。
-- OpenAI 兼容翻译接口（DeepSeek / OpenAI / SiliconFlow 等），Service Worker 发请求，Key 不进页面。
-- IndexedDB 本地缓存；术语表；字幕面板（搜索、跳转、复制、导出 SRT/TXT、单句重译）。
-- 直播与 Shorts：明确提示不支持。无字幕：提示「该视频没有字幕」。
+- **两种翻译渠道（可在 popup 切换）**
+  - **基础版（默认）**：Chrome 内置 [Translator API](https://developer.chrome.com/docs/ai/translator-api)，**无需 API Key**。在 **offscreen document** 中运行（该 API 不可用于 Service Worker / Web Worker）。
+  - **高级设置**：OpenAI 兼容大模型（DeepSeek / OpenAI / SiliconFlow 等），Service Worker 发请求；支持术语表与标题/简介上下文。
+- 拦截播放器 `/api/timedtext`；去重分句；Shadow DOM 叠加层与字幕面板。
+- 两种渠道使用**不同缓存键**，结果不会混用。
+- 直播与 Shorts：不支持。无字幕：明确提示。
 
 ## 环境要求
 
 - Node.js ≥ 20、npm
 - Google Chrome（开发者模式加载）
+- **基础版**：桌面版 **Chrome 138+**（文档标注；[Translator API](https://developer.chrome.com/docs/ai/translator-api)，2025-05 更新页）。不支持移动 Chrome。首次使用某语言对可能下载端侧模型，需在弹窗点击「下载浏览器翻译模型」（用户手势）。
+- **高级设置**：需自行申请并配置 API Base URL / 模型 / Key。
 
 ## 安装与构建
 
@@ -37,9 +40,16 @@ npm run build
 2. 开启「开发者模式」
 3. 「加载已解压的扩展程序」→ 选择本项目的 **`dist`** 目录
 
-## API 配置
+## 翻译渠道说明
 
-阶段 0–2 可不配 Key；要翻译需在**扩展选项页**填写：
+| 渠道 | 是否需要 Key | 说明 |
+| --- | --- | --- |
+| 基础版（默认） | 否 | Chrome `Translator` / 可选 `LanguageDetector`；质量与术语控制弱于 LLM |
+| 高级设置 | 是 | OpenAI 兼容 HTTP API；术语表与标题/简介会进入提示词 |
+
+### 高级设置 · API 配置
+
+使用高级设置时，在**扩展选项页**填写：
 
 | 字段 | 说明 |
 | --- | --- |
@@ -82,8 +92,9 @@ npm run estimate-cost   # 仅输出 token 粗估，不含价格
 | 权限 | 用途 |
 | --- | --- |
 | `storage` | 设置与状态 |
-| `https://www.youtube.com/*` 等 | 注入内容脚本 / 读取字幕相关页面能力 |
-| `optional_host_permissions`（https://*/* 等） | **仅在你保存 API 地址后**按域名申请，用于翻译请求 |
+| `offscreen` | 为基础版提供文档上下文以运行 Translator API |
+| `https://www.youtube.com/*` 等 | 注入内容脚本 |
+| `optional_host_permissions` | **仅高级设置**保存 API 地址后按域名申请 |
 
 ## 隐私
 
@@ -103,10 +114,11 @@ npm run estimate-cost   # 仅输出 token 粗估，不含价格
 
 ## 已知问题
 
-- 真实 Chrome / YouTube 行为需用户本地验证（agent 环境未实测）。
-- 部分视频需用户先开一次字幕，拦截才能拿到轨道。
-- 广告期间会隐藏叠加层；极少数播放器布局下位置需手动拖动/上移。
-- Service Worker 侧缓存统计可能为 0（缓存主要在页面 IndexedDB）。
+- 真实 Chrome Translator 模型下载、YouTube 播放同步：**未在 agent 环境实测**，需用户本地验证。
+- 基础版语言对以 Chrome 文档列表为准（如 `zh` 表示中文）；不可用时请升级 Chrome 或改用高级设置。
+- 基础版**不会**像高级设置那样可靠地应用术语表 / 标题简介上下文。
+- 部分视频需用户先开一次字幕；广告期隐藏叠加层。
+- Service Worker 侧缓存统计可能为 0（缓存在页面 IndexedDB）。
 
 ## 脚本
 

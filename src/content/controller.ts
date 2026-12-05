@@ -18,10 +18,13 @@ import {
   saveSettings,
 } from '@/core/storage';
 import {
+  ADVANCED_TRANSLATOR_SERVICE_ID,
+  BASIC_TRANSLATOR_MODEL_ID,
+  BASIC_TRANSLATOR_SERVICE_ID,
+  DEFAULTS,
   EXTENSION_NAME,
   PROMPT_VERSION,
   STATUS_LABELS,
-  TRANSLATOR_SERVICE_ID,
 } from '@/shared/constants';
 import type {
   CaptionTrackInfo,
@@ -48,6 +51,7 @@ interface PlayerStatePayload {
 class BackgroundTranslator implements Translator {
   constructor(
     private readonly getConfig: () => {
+      channel: 'basic' | 'advanced';
       apiBaseUrl: string;
       apiModel: string;
       apiKey: string;
@@ -69,11 +73,12 @@ class BackgroundTranslator implements Translator {
       type: 'TRANSLATE_BATCH',
       requestId,
       payload: {
+        channel: cfg.channel,
         ...req,
-        glossary: req.glossary ?? cfg.glossary,
+        glossary: cfg.channel === 'advanced' ? (req.glossary ?? cfg.glossary) : undefined,
+        meta: cfg.channel === 'advanced' ? (req.meta ?? cfg.meta) : undefined,
         targetLang: req.targetLang || cfg.targetLang,
         sourceLang: req.sourceLang ?? cfg.sourceLang,
-        meta: req.meta ?? cfg.meta,
         apiBaseUrl: cfg.apiBaseUrl,
         apiModel: cfg.apiModel,
         apiKey: cfg.apiKey,
@@ -180,14 +185,18 @@ export class ContentController {
   }
 
   private async onSettingsChanged(): Promise<void> {
+    const prevChannel = this.settings?.translateChannel;
     this.settings = await loadSettings();
     this.overlay.applySettings(this.settings);
+    if (prevChannel && prevChannel !== this.settings.translateChannel) {
+      this.scheduler?.stop();
+      this.scheduler = null;
+    }
     this.rebuildDisplay();
-    if (this.settings.enabled) {
-      this.ensureScheduler();
-      this.scheduler?.setPlayhead(this.video?.currentTime ?? 0);
-      this.scheduler?.start();
-    } else {
+    if (this.settings.enabled && this.sentences.length > 0) {
+      const track = this.tracks.find((t) => trackKey(t) === this.selectedTrackKey);
+      await this.hydrateCacheAndTranslate(track);
+    } else if (!this.settings.enabled) {
       this.scheduler?.stop();
       this.rebuildDisplay();
     }
@@ -228,6 +237,18 @@ export class ContentController {
       case 'CLEAR_CACHE': {
         const { clearCache } = await import('@/core/storage');
         await clearCache();
+        sendResponse({ ok: true });
+        return;
+      }
+      case 'TRANSLATOR_DOWNLOAD_PROGRESS': {
+        const loaded = (msg.payload as { loaded?: number } | undefined)?.loaded;
+        if (typeof loaded === 'number') {
+          this.setStatus(
+            'downloading_model',
+            `正在下载浏览器翻译模型 ${Math.round(loaded * 100)}%`,
+          );
+          this.publishState({ modelDownloadProgress: loaded });
+        }
         sendResponse({ ok: true });
         return;
       }
@@ -550,10 +571,38 @@ export class ContentController {
       this.setStatus('ready');
       return;
     }
-    if (!this.settings.apiKey || !this.settings.apiBaseUrl || !this.settings.apiModel) {
+    const channel = this.settings.translateChannel ?? 'basic';
+    if (
+      channel === 'advanced' &&
+      (!this.settings.apiKey || !this.settings.apiBaseUrl || !this.settings.apiModel)
+    ) {
       this.setStatus('missing_api_key');
       this.rebuildDisplay();
       return;
+    }
+
+    if (channel === 'basic') {
+      const avail = await chrome.runtime.sendMessage({
+        type: 'GET_TRANSLATOR_AVAILABILITY',
+        payload: {
+          sourceLang: track?.languageCode ?? 'en',
+          targetLang: this.settings.targetLang,
+        },
+      }).catch(() => null);
+      if (!avail?.translatorPresent || avail?.availability === 'unavailable') {
+        this.setStatus('translator_unavailable');
+        this.rebuildDisplay();
+        return;
+      }
+      if (avail.availability === 'downloadable') {
+        this.setStatus('need_model_download');
+        // Still show originals; user must click download in popup (user gesture)
+        this.rebuildDisplay();
+        return;
+      }
+      if (avail.availability === 'downloading') {
+        this.setStatus('downloading_model');
+      }
     }
 
     const key = buildCacheKey({
@@ -567,9 +616,16 @@ export class ContentController {
       }),
       sourceLang: track?.languageCode ?? 'und',
       targetLang: this.settings.targetLang,
-      service: TRANSLATOR_SERVICE_ID,
-      model: this.settings.apiModel,
-      promptVersion: PROMPT_VERSION,
+      channel,
+      service:
+        channel === 'basic'
+          ? BASIC_TRANSLATOR_SERVICE_ID
+          : ADVANCED_TRANSLATOR_SERVICE_ID,
+      model:
+        channel === 'basic'
+          ? BASIC_TRANSLATOR_MODEL_ID
+          : this.settings.apiModel,
+      promptVersion: channel === 'basic' ? 'builtin-v1' : PROMPT_VERSION,
     });
 
     const cached = await getCacheEntry(key);
@@ -596,11 +652,14 @@ export class ContentController {
 
   private ensureScheduler(): void {
     if (!this.settings) return;
+    // Recreate when channel changes
+    const channel = this.settings.translateChannel ?? 'basic';
     if (this.scheduler) {
       this.scheduler.setSentences(this.sentences);
       return;
     }
     const translator = new BackgroundTranslator(() => ({
+      channel: this.settings!.translateChannel ?? 'basic',
       apiBaseUrl: this.settings!.apiBaseUrl,
       apiModel: this.settings!.apiModel,
       apiKey: this.settings!.apiKey,
@@ -610,18 +669,34 @@ export class ContentController {
         ?.languageCode,
       meta: this.meta,
     }));
+    const basic = channel === 'basic';
     this.scheduler = new TranslateScheduler({
       translator,
       targetLang: this.settings.targetLang,
-      glossary: this.settings.glossary,
-      meta: this.meta,
+      glossary: basic ? undefined : this.settings.glossary,
+      meta: basic ? undefined : this.meta,
       sourceLang: this.tracks.find((t) => trackKey(t) === this.selectedTrackKey)
         ?.languageCode,
+      firstBatchSize: basic
+        ? DEFAULTS.basicFirstBatchSize
+        : DEFAULTS.firstBatchSize,
+      laterBatchSize: basic
+        ? DEFAULTS.basicLaterBatchSize
+        : DEFAULTS.laterBatchSize,
+      maxConcurrent: basic
+        ? DEFAULTS.basicMaxConcurrentTranslate
+        : DEFAULTS.maxConcurrentTranslate,
       onProgress: (map) => {
         void this.onTranslateProgress(map);
       },
       onError: (err) => {
         if (err.code === 'quota') this.setStatus('quota_exceeded', err.message);
+        else if (err.code === 'need_download')
+          this.setStatus('need_model_download', err.message);
+        else if (err.code === 'downloading')
+          this.setStatus('downloading_model', err.message);
+        else if (err.code === 'unavailable')
+          this.setStatus('translator_unavailable', err.message);
         else this.setStatus('translate_failed', err.message);
       },
     });
@@ -640,12 +715,17 @@ export class ContentController {
 
     if (!this.settings || !this.videoId) return;
     const track = this.tracks.find((t) => trackKey(t) === this.selectedTrackKey);
+    const channel = this.settings.translateChannel ?? 'basic';
     const key = buildCacheKey({
       videoId: this.videoId,
       trackKey: this.selectedTrackKey ?? 'unknown',
       sourceLang: track?.languageCode ?? 'und',
       targetLang: this.settings.targetLang,
-      model: this.settings.apiModel,
+      channel,
+      model:
+        channel === 'basic'
+          ? BASIC_TRANSLATOR_MODEL_ID
+          : this.settings.apiModel,
     });
     const translations: Record<string, string> = {};
     for (const [id, text] of map) translations[String(id)] = text;
@@ -656,9 +736,16 @@ export class ContentController {
         trackKey: this.selectedTrackKey ?? 'unknown',
         sourceLang: track?.languageCode ?? 'und',
         targetLang: this.settings.targetLang,
-        service: TRANSLATOR_SERVICE_ID,
-        model: this.settings.apiModel,
-        promptVersion: PROMPT_VERSION,
+        channel,
+        service:
+          channel === 'basic'
+            ? BASIC_TRANSLATOR_SERVICE_ID
+            : ADVANCED_TRANSLATOR_SERVICE_ID,
+        model:
+          channel === 'basic'
+            ? BASIC_TRANSLATOR_MODEL_ID
+            : this.settings.apiModel,
+        promptVersion: channel === 'basic' ? 'builtin-v1' : PROMPT_VERSION,
         translations,
         sentences: this.sentences.map((s) => ({
           id: s.id,
@@ -687,7 +774,10 @@ export class ContentController {
   }
 
   private async retranslate(sentenceId: number): Promise<void> {
-    if (!this.settings?.apiKey) {
+    if (
+      this.settings?.translateChannel === 'advanced' &&
+      !this.settings.apiKey
+    ) {
       this.setStatus('missing_api_key');
       return;
     }
@@ -721,6 +811,7 @@ export class ContentController {
     return {
       status: this.status,
       statusDetail: this.statusDetail,
+      translateChannel: this.settings?.translateChannel ?? 'basic',
       videoId: this.videoId,
       tracks: this.tracks,
       selectedTrackKey: this.selectedTrackKey,

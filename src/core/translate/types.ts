@@ -35,7 +35,10 @@ export class TranslateError extends Error {
       | 'auth'
       | 'network'
       | 'invalid'
-      | 'other' = 'other',
+      | 'other'
+      | 'unavailable'
+      | 'need_download'
+      | 'downloading' = 'other',
   ) {
     super(message);
     this.name = 'TranslateError';

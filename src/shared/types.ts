@@ -32,6 +32,8 @@ export interface DisplayCue {
 
 export type SubtitleStylePreset = 'outline' | 'soft-bg' | 'classic';
 
+export type TranslateChannel = 'basic' | 'advanced';
+
 export type ExtensionStatus =
   | 'idle'
   | 'detecting'
@@ -45,7 +47,10 @@ export type ExtensionStatus =
   | 'unsupported_live'
   | 'unsupported_shorts'
   | 'using_zh_track'
-  | 'degraded_dom';
+  | 'degraded_dom'
+  | 'downloading_model'
+  | 'need_model_download'
+  | 'translator_unavailable';
 
 export interface CaptionTrackInfo {
   baseUrl: string;
@@ -59,6 +64,8 @@ export interface CaptionTrackInfo {
 
 export interface ExtensionSettings {
   enabled: boolean;
+  /** basic = Chrome Translator API; advanced = OpenAI-compatible LLM */
+  translateChannel: TranslateChannel;
   targetLang: string;
   bilingual: boolean;
   fontSize: number;
@@ -76,6 +83,8 @@ export interface ExtensionSettings {
 export interface RuntimeStateSnapshot {
   status: ExtensionStatus;
   statusDetail?: string;
+  translateChannel?: TranslateChannel;
+  modelDownloadProgress?: number;
   videoId?: string;
   tracks: CaptionTrackInfo[];
   selectedTrackKey?: string;
@@ -101,7 +110,10 @@ export type RuntimeMessageType =
   | 'EXPORT_CAPTIONS'
   | 'RETRANSLATE_SENTENCE'
   | 'SEEK_TO'
-  | 'SELECT_TRACK';
+  | 'SELECT_TRACK'
+  | 'ENSURE_TRANSLATOR_MODEL'
+  | 'TRANSLATOR_DOWNLOAD_PROGRESS'
+  | 'GET_TRANSLATOR_AVAILABILITY';
 
 export interface RuntimeMessageBase {
   type: RuntimeMessageType;
@@ -121,6 +133,7 @@ export interface PongMessage extends RuntimeMessageBase {
 export interface TranslateBatchMessage extends RuntimeMessageBase {
   type: 'TRANSLATE_BATCH';
   payload: {
+    channel: TranslateChannel;
     items: { id: number; text: string }[];
     context?: { prev: string[]; next?: string[] };
     meta?: {
@@ -131,9 +144,9 @@ export interface TranslateBatchMessage extends RuntimeMessageBase {
     glossary?: Record<string, string>;
     sourceLang?: string;
     targetLang: string;
-    apiBaseUrl: string;
-    apiModel: string;
-    apiKey: string;
+    apiBaseUrl?: string;
+    apiModel?: string;
+    apiKey?: string;
   };
 }
 
@@ -142,7 +155,7 @@ export interface TranslateBatchResultMessage extends RuntimeMessageBase {
   ok: boolean;
   items?: { id: number; text: string }[];
   error?: string;
-  errorCode?: 'quota' | 'timeout' | 'rate_limit' | 'auth' | 'network' | 'invalid' | 'other';
+  errorCode?: 'quota' | 'timeout' | 'rate_limit' | 'auth' | 'network' | 'invalid' | 'other' | 'unavailable' | 'need_download' | 'downloading';
 }
 
 export type RuntimeMessage =

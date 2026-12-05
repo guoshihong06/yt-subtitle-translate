@@ -20,3 +20,12 @@ export {
   type TranslateSchedulerOptions,
   type SchedulerMeta,
 } from './scheduler';
+export {
+  ChromeBuiltinTranslator,
+  checkTranslatorAvailability,
+  ensureChromeTranslator,
+  getTranslatorStatic,
+  isTranslatorApiPresent,
+  type TranslatorAvailability,
+} from './chromeBuiltin';
+export { toTranslatorLang } from './langCodes';

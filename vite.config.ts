@@ -5,7 +5,6 @@ import { resolve } from 'node:path';
 import manifest from './manifest.config';
 
 export default defineConfig({
-  // Relative base so chrome-extension:// pages resolve assets correctly
   base: './',
   plugins: [react(), crx({ manifest })],
   resolve: {
@@ -17,6 +16,11 @@ export default defineConfig({
     outDir: 'dist',
     emptyOutDir: true,
     sourcemap: true,
+    rollupOptions: {
+      input: {
+        offscreen: resolve(__dirname, 'src/offscreen/index.html'),
+      },
+    },
   },
   server: {
     cors: {

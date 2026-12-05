@@ -1,4 +1,9 @@
-import { DEFAULTS, PROMPT_VERSION, TRANSLATOR_SERVICE_ID } from '@/shared/constants';
+import {
+  ADVANCED_TRANSLATOR_SERVICE_ID,
+  DEFAULTS,
+  PROMPT_VERSION,
+} from '@/shared/constants';
+import type { TranslateChannel } from '@/shared/types';
 
 const DB_NAME = 'yt-subtitle-translate';
 const DB_VERSION = 1;
@@ -13,9 +18,8 @@ export interface CacheEntry {
   service: string;
   model: string;
   promptVersion: string;
-  /** sentenceId → translated text */
+  channel?: TranslateChannel;
   translations: Record<string, string>;
-  /** optional sentences snapshot for panel */
   sentences?: Array<{ id: number; start: number; end: number; text: string }>;
   updatedAt: number;
   byteSize: number;
@@ -26,18 +30,26 @@ export function buildCacheKey(parts: {
   trackKey: string;
   sourceLang: string;
   targetLang: string;
+  channel: TranslateChannel;
   service?: string;
   model: string;
   promptVersion?: string;
 }): string {
+  const service =
+    parts.service ??
+    (parts.channel === 'basic'
+      ? 'chrome-translator'
+      : ADVANCED_TRANSLATOR_SERVICE_ID);
   return [
+    parts.channel,
     parts.videoId,
     parts.trackKey,
     parts.sourceLang,
     parts.targetLang,
-    parts.service ?? TRANSLATOR_SERVICE_ID,
+    service,
     parts.model,
-    parts.promptVersion ?? PROMPT_VERSION,
+    parts.promptVersion ??
+      (parts.channel === 'basic' ? 'builtin-v1' : PROMPT_VERSION),
   ].join('::');
 }
 
@@ -64,7 +76,9 @@ function estimateBytes(entry: Omit<CacheEntry, 'byteSize'>): number {
   return new Blob([JSON.stringify(entry)]).size;
 }
 
-export async function getCacheEntry(key: string): Promise<CacheEntry | undefined> {
+export async function getCacheEntry(
+  key: string,
+): Promise<CacheEntry | undefined> {
   try {
     const db = await openDb();
     return await new Promise((resolve, reject) => {

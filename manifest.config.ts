@@ -4,8 +4,8 @@ export default defineManifest({
   manifest_version: 3,
   name: 'YouTube 字幕翻译',
   description:
-    '将 YouTube 有字幕视频提前批量翻译为简体中文并同步显示（个人使用 MVP）',
-  version: '0.6.0',
+    'YouTube 字幕翻译：基础版用浏览器内置 Translator API，高级版用 OpenAI 兼容大模型',
+  version: '0.7.0',
   action: {
     default_popup: 'src/popup/index.html',
     default_title: 'YouTube 字幕翻译',
@@ -18,12 +18,16 @@ export default defineManifest({
     service_worker: 'src/background/index.ts',
     type: 'module',
   },
-  permissions: ['storage'],
+  permissions: ['storage', 'offscreen'],
   host_permissions: [
     'https://www.youtube.com/*',
     'https://youtube.com/*',
   ],
-  optional_host_permissions: ['https://*/*', 'http://127.0.0.1/*', 'http://localhost/*'],
+  optional_host_permissions: [
+    'https://*/*',
+    'http://127.0.0.1/*',
+    'http://localhost/*',
+  ],
   content_scripts: [
     {
       matches: [

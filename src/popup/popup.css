@@ -63,3 +63,16 @@ body {
   cursor: pointer;
 }
 .status button:hover, .btn-row button:hover { background: #3a69ff; }
+
+.download-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 4px;
+}
+.download-box button {
+  background: #0f9d58;
+}
+.download-box button:hover {
+  background: #14b866;
+}

@@ -1,9 +1,9 @@
 {
   "name": "yt-subtitle-translate",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
   "type": "module",
-  "description": "YouTube 字幕翻译浏览器扩展（个人使用 MVP）",
+  "description": "YouTube 字幕翻译：基础版 Chrome Translator API + 高级版 LLM",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
@@ -25,6 +25,7 @@
     "@crxjs/vite-plugin": "^3.0.0",
     "@eslint/js": "^10.0.1",
     "@types/chrome": "^0.3.10",
+    "@types/dom-chromium-ai": "^0.0.18",
     "@types/node": "^26.6.11",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",

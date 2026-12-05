@@ -5,6 +5,7 @@ const STORAGE_KEY = 'settings_v1';
 
 export const DEFAULT_SETTINGS: ExtensionSettings = {
   enabled: DEFAULTS.enabled,
+  translateChannel: DEFAULTS.translateChannel,
   targetLang: DEFAULTS.targetLang,
   bilingual: DEFAULTS.bilingual,
   fontSize: DEFAULTS.fontSize,
@@ -23,6 +24,8 @@ export function mergeSettings(
   return {
     ...DEFAULT_SETTINGS,
     ...partial,
+    translateChannel:
+      partial?.translateChannel === 'advanced' ? 'advanced' : 'basic',
     glossary: {
       ...DEFAULT_SETTINGS.glossary,
       ...(partial?.glossary ?? {}),
@@ -35,7 +38,9 @@ export async function loadSettings(): Promise<ExtensionSettings> {
     return { ...DEFAULT_SETTINGS };
   }
   const data = await chrome.storage.local.get(STORAGE_KEY);
-  return mergeSettings(data[STORAGE_KEY] as Partial<ExtensionSettings> | undefined);
+  return mergeSettings(
+    data[STORAGE_KEY] as Partial<ExtensionSettings> | undefined,
+  );
 }
 
 export async function saveSettings(
@@ -48,9 +53,9 @@ export async function saveSettings(
 }
 
 /** Redacted view for logging / UI dumps — never include apiKey */
-export function redactSettings(s: ExtensionSettings): Omit<ExtensionSettings, 'apiKey'> & {
-  apiKeySet: boolean;
-} {
+export function redactSettings(
+  s: ExtensionSettings,
+): Omit<ExtensionSettings, 'apiKey'> & { apiKeySet: boolean } {
   const { apiKey, ...rest } = s;
   return { ...rest, apiKeySet: Boolean(apiKey) };
 }
