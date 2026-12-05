@@ -37,9 +37,12 @@ export function PopupApp() {
   const [downloadPct, setDownloadPct] = useState<number | null>(null);
   const [detectError, setDetectError] = useState('');
 
-  const refresh = useCallback(async () => {
+  const refreshSettings = useCallback(async () => {
     const s = await chrome.runtime.sendMessage({ type: 'GET_SETTINGS' });
     if (s?.settings) setSettings(s.settings);
+  }, []);
+
+  const refreshState = useCallback(async () => {
     const st = await chrome.runtime.sendMessage({ type: 'GET_STATE' });
     if (st?.state) {
       setState(st.state);
@@ -55,8 +58,9 @@ export function PopupApp() {
   }, []);
 
   useEffect(() => {
-    void refresh();
-    const id = window.setInterval(() => void refresh(), 2000);
+    void refreshSettings();
+    void refreshState();
+    const id = window.setInterval(() => void refreshState(), 2000);
     const onMsg = (msg: {
       type?: string;
       payload?: { loaded?: number };
@@ -74,20 +78,16 @@ export function PopupApp() {
       clearInterval(id);
       chrome.runtime.onMessage.removeListener(onMsg);
     };
-  }, [refresh]);
+  }, [refreshSettings, refreshState]);
 
   async function patch(partial: Partial<ExtensionSettings>) {
-    setBusy(true);
-    try {
-      const res = await chrome.runtime.sendMessage({
-        type: 'SET_SETTINGS',
-        payload: partial,
-      });
-      if (res?.settings) setSettings(res.settings);
-      await refresh();
-    } finally {
-      setBusy(false);
-    }
+    setSettings((current) => ({ ...current, ...partial }));
+    const res = await chrome.runtime.sendMessage({
+      type: 'SET_SETTINGS',
+      payload: partial,
+    });
+    if (res?.settings) setSettings(res.settings);
+    await refreshState();
   }
 
   async function downloadModel() {
@@ -157,7 +157,8 @@ export function PopupApp() {
         type: 'SET_SETTINGS',
         payload: { translateChannel: 'basic' },
       });
-      await refresh();
+      await refreshSettings();
+      await refreshState();
     } catch (err) {
       setDownloadMsg(err instanceof Error ? err.message : String(err));
     } finally {
@@ -190,7 +191,6 @@ export function PopupApp() {
           <span>翻译渠道</span>
           <select
             value={channel}
-            disabled={busy}
             onChange={(e) =>
               void patch({
                 translateChannel: e.target.value as TranslateChannel,
@@ -214,7 +214,6 @@ export function PopupApp() {
           <input
             type="checkbox"
             checked={settings.enabled}
-            disabled={busy}
             onChange={(e) => void patch({ enabled: e.target.checked })}
           />
         </label>
@@ -222,7 +221,6 @@ export function PopupApp() {
           <span>目标语言</span>
           <select
             value={settings.targetLang}
-            disabled={busy}
             onChange={(e) => void patch({ targetLang: e.target.value })}
           >
             <option value="zh-CN">简体中文</option>
@@ -232,7 +230,6 @@ export function PopupApp() {
           <span>显示模式</span>
           <select
             value={settings.bilingual ? 'bilingual' : 'zh-only'}
-            disabled={busy}
             onChange={(e) =>
               void patch({ bilingual: e.target.value === 'bilingual' })
             }
@@ -248,7 +245,6 @@ export function PopupApp() {
             min={14}
             max={40}
             value={settings.fontSize}
-            disabled={busy}
             onChange={(e) => void patch({ fontSize: Number(e.target.value) })}
           />
           <span>{settings.fontSize}</span>
@@ -260,7 +256,6 @@ export function PopupApp() {
             min={24}
             max={200}
             value={settings.positionBottomPx}
-            disabled={busy}
             onChange={(e) =>
               void patch({ positionBottomPx: Number(e.target.value) })
             }
@@ -270,7 +265,6 @@ export function PopupApp() {
           <span>样式</span>
           <select
             value={settings.stylePreset}
-            disabled={busy}
             onChange={(e) =>
               void patch({
                 stylePreset: e.target.value as SubtitleStylePreset,
@@ -290,7 +284,6 @@ export function PopupApp() {
             max={1}
             step={0.05}
             value={settings.opacity}
-            disabled={busy}
             onChange={(e) => void patch({ opacity: Number(e.target.value) })}
           />
         </label>
