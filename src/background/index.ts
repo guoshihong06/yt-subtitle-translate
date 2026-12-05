@@ -82,11 +82,21 @@ async function handleMessage(
       return { ok: true, settings: next, redacted: redactSettings(next) };
     }
     case 'GET_STATE': {
-      if (sender.tab?.id != null) {
+      const tabId =
+        sender.tab?.id ??
+        (
+          await chrome.tabs.query({
+            active: true,
+            currentWindow: true,
+            url: ['https://www.youtube.com/*', 'https://youtube.com/*'],
+          })
+        )[0]?.id;
+      if (tabId != null) {
         try {
-          const res = await chrome.tabs.sendMessage(sender.tab.id, {
+          const res = await chrome.tabs.sendMessage(tabId, {
             type: 'GET_STATE',
           });
+          if (res?.state) lastState = res.state;
           return res;
         } catch {
           /* fall through */
