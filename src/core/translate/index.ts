@@ -4,3 +4,19 @@ export type {
   TranslateResultItem,
   Translator,
 } from './types';
+export { TranslateError } from './types';
+export {
+  buildSystemPrompt,
+  buildUserPrompt,
+  parseTranslationPayload,
+  PROMPT_VERSION,
+} from './prompt';
+export {
+  OpenAICompatibleTranslator,
+  type OpenAICompatibleConfig,
+} from './openaiCompatible';
+export {
+  TranslateScheduler,
+  type TranslateSchedulerOptions,
+  type SchedulerMeta,
+} from './scheduler';

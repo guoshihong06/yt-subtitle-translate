@@ -1,8 +1,3 @@
-/**
- * Translator interface for Phase 3+.
- * MVP will ship one adapter (OpenAI-compatible HTTP API).
- * No real adapter or network calls in Phase 0.
- */
 export interface TranslateItem {
   id: number;
   text: string;
@@ -28,4 +23,21 @@ export interface TranslateResultItem {
 
 export interface Translator {
   translate(req: TranslateRequest): Promise<TranslateResultItem[]>;
+}
+
+export class TranslateError extends Error {
+  constructor(
+    message: string,
+    readonly code:
+      | 'quota'
+      | 'timeout'
+      | 'rate_limit'
+      | 'auth'
+      | 'network'
+      | 'invalid'
+      | 'other' = 'other',
+  ) {
+    super(message);
+    this.name = 'TranslateError';
+  }
 }

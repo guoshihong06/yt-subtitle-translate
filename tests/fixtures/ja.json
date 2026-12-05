@@ -1,0 +1,47 @@
+{
+  "provenance": "synthesized",
+  "note": "Documented YouTube fmt=json3 shape. Not captured from a live timedtext response (box fetch of captionTracks.baseUrl returned HTTP 200 with empty body due to missing pot). Video ids below are illustrative references only.",
+  "format_ref": "events[].tStartMs, dDurationMs, segs[].utf8, optional tOffsetMs / acAsrConf",
+  "label": "ja",
+  "illustrative_video_id": "kJQP7kiw5Fk",
+  "languageCode": "ja",
+  "kind": "",
+  "events": [
+    {
+      "tStartMs": 0,
+      "dDurationMs": 2000,
+      "segs": [
+        {
+          "utf8": "こんにちは、今日は天気がいいですね。"
+        }
+      ]
+    },
+    {
+      "tStartMs": 2100,
+      "dDurationMs": 2400,
+      "segs": [
+        {
+          "utf8": "一緒に散歩に行きませんか？"
+        }
+      ]
+    },
+    {
+      "tStartMs": 4600,
+      "dDurationMs": 2200,
+      "segs": [
+        {
+          "utf8": "はい、いいですね。行きましょう。"
+        }
+      ]
+    },
+    {
+      "tStartMs": 7000,
+      "dDurationMs": 2600,
+      "segs": [
+        {
+          "utf8": "あの店でコーヒーを飲みましょう。"
+        }
+      ]
+    }
+  ]
+}

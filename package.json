@@ -1,16 +1,18 @@
 {
   "name": "yt-subtitle-translate",
-  "version": "0.1.0",
+  "version": "0.6.0",
   "private": true,
   "type": "module",
-  "description": "YouTube 字幕翻译浏览器扩展（阶段 0 脚手架）",
+  "description": "YouTube 字幕翻译浏览器扩展（个人使用 MVP）",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "compare-translate": "node scripts/compare-translate.mjs",
+    "estimate-cost": "node scripts/estimate-cost.mjs"
   },
   "engines": {
     "node": ">=20"

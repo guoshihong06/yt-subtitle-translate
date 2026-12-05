@@ -1,0 +1,169 @@
+{
+  "provenance": "synthesized",
+  "note": "Documented YouTube fmt=json3 shape. Not captured from a live timedtext response (box fetch of captionTracks.baseUrl returned HTTP 200 with empty body due to missing pot). Video ids below are illustrative references only.",
+  "format_ref": "events[].tStartMs, dDurationMs, segs[].utf8, optional tOffsetMs / acAsrConf",
+  "label": "en-auto",
+  "illustrative_video_id": "jNQXAC9IVRw",
+  "languageCode": "en",
+  "kind": "asr",
+  "events": [
+    {
+      "tStartMs": 0,
+      "dDurationMs": 800,
+      "segs": [
+        {
+          "utf8": "all",
+          "tOffsetMs": 0
+        },
+        {
+          "utf8": " right",
+          "tOffsetMs": 200
+        }
+      ]
+    },
+    {
+      "tStartMs": 400,
+      "dDurationMs": 900,
+      "segs": [
+        {
+          "utf8": "all right",
+          "tOffsetMs": 0
+        },
+        {
+          "utf8": " so",
+          "tOffsetMs": 400
+        }
+      ]
+    },
+    {
+      "tStartMs": 800,
+      "dDurationMs": 1200,
+      "segs": [
+        {
+          "utf8": "all right so",
+          "tOffsetMs": 0
+        },
+        {
+          "utf8": " here",
+          "tOffsetMs": 500
+        },
+        {
+          "utf8": " we",
+          "tOffsetMs": 700
+        },
+        {
+          "utf8": " are",
+          "tOffsetMs": 900
+        }
+      ]
+    },
+    {
+      "tStartMs": 1800,
+      "dDurationMs": 1000,
+      "segs": [
+        {
+          "utf8": "here we are",
+          "tOffsetMs": 0
+        }
+      ]
+    },
+    {
+      "tStartMs": 2200,
+      "dDurationMs": 1400,
+      "segs": [
+        {
+          "utf8": "here we are",
+          "tOffsetMs": 0
+        },
+        {
+          "utf8": " in",
+          "tOffsetMs": 300
+        },
+        {
+          "utf8": " front",
+          "tOffsetMs": 500
+        },
+        {
+          "utf8": " of",
+          "tOffsetMs": 700
+        },
+        {
+          "utf8": " the",
+          "tOffsetMs": 850
+        },
+        {
+          "utf8": " elephants",
+          "tOffsetMs": 1000
+        }
+      ]
+    },
+    {
+      "tStartMs": 3600,
+      "dDurationMs": 800,
+      "segs": [
+        {
+          "utf8": "the elephants",
+          "tOffsetMs": 0
+        }
+      ]
+    },
+    {
+      "tStartMs": 4200,
+      "dDurationMs": 1600,
+      "segs": [
+        {
+          "utf8": "cool",
+          "tOffsetMs": 0
+        }
+      ]
+    },
+    {
+      "tStartMs": 5000,
+      "dDurationMs": 2000,
+      "segs": [
+        {
+          "utf8": "and",
+          "tOffsetMs": 0
+        },
+        {
+          "utf8": " the",
+          "tOffsetMs": 200
+        },
+        {
+          "utf8": " limbe",
+          "tOffsetMs": 400
+        },
+        {
+          "utf8": " of",
+          "tOffsetMs": 700
+        },
+        {
+          "utf8": " the",
+          "tOffsetMs": 900
+        },
+        {
+          "utf8": " tree",
+          "tOffsetMs": 1100
+        }
+      ]
+    },
+    {
+      "tStartMs": 7200,
+      "dDurationMs": 1500,
+      "segs": [
+        {
+          "utf8": "so",
+          "tOffsetMs": 0
+        },
+        {
+          "utf8": " uh",
+          "tOffsetMs": 250
+        },
+        {
+          "utf8": " elephants",
+          "tOffsetMs": 500
+        }
+      ]
+    }
+  ]
+}

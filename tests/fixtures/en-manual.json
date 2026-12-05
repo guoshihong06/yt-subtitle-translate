@@ -1,0 +1,65 @@
+{
+  "provenance": "synthesized",
+  "note": "Documented YouTube fmt=json3 shape. Not captured from a live timedtext response (box fetch of captionTracks.baseUrl returned HTTP 200 with empty body due to missing pot). Video ids below are illustrative references only.",
+  "format_ref": "events[].tStartMs, dDurationMs, segs[].utf8, optional tOffsetMs / acAsrConf",
+  "label": "en-manual",
+  "illustrative_video_id": "dQw4w9WgXcQ",
+  "languageCode": "en",
+  "kind": "",
+  "events": [
+    {
+      "tStartMs": 0,
+      "dDurationMs": 2200,
+      "segs": [
+        {
+          "utf8": "We're no strangers to love"
+        }
+      ]
+    },
+    {
+      "tStartMs": 2300,
+      "dDurationMs": 2100,
+      "segs": [
+        {
+          "utf8": "You know the rules and so do I"
+        }
+      ]
+    },
+    {
+      "tStartMs": 4500,
+      "dDurationMs": 2500,
+      "segs": [
+        {
+          "utf8": "A full commitment's what I'm thinking of"
+        }
+      ]
+    },
+    {
+      "tStartMs": 7200,
+      "dDurationMs": 2800,
+      "segs": [
+        {
+          "utf8": "You wouldn't get this from any other guy"
+        }
+      ]
+    },
+    {
+      "tStartMs": 10200,
+      "dDurationMs": 1800,
+      "segs": [
+        {
+          "utf8": "I just wanna tell you how I'm feeling"
+        }
+      ]
+    },
+    {
+      "tStartMs": 12200,
+      "dDurationMs": 2000,
+      "segs": [
+        {
+          "utf8": "Gotta make you understand"
+        }
+      ]
+    }
+  ]
+}

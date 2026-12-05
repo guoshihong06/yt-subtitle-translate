@@ -1,0 +1,47 @@
+{
+  "provenance": "synthesized",
+  "note": "Documented YouTube fmt=json3 shape. Not captured from a live timedtext response (box fetch of captionTracks.baseUrl returned HTTP 200 with empty body due to missing pot). Video ids below are illustrative references only.",
+  "format_ref": "events[].tStartMs, dDurationMs, segs[].utf8, optional tOffsetMs / acAsrConf",
+  "label": "ko",
+  "illustrative_video_id": "synthetic-ko",
+  "languageCode": "ko",
+  "kind": "",
+  "events": [
+    {
+      "tStartMs": 0,
+      "dDurationMs": 2000,
+      "segs": [
+        {
+          "utf8": "안녕하세요. 오늘 날씨가 좋네요."
+        }
+      ]
+    },
+    {
+      "tStartMs": 2100,
+      "dDurationMs": 2300,
+      "segs": [
+        {
+          "utf8": "같이 산책하실래요?"
+        }
+      ]
+    },
+    {
+      "tStartMs": 4500,
+      "dDurationMs": 2100,
+      "segs": [
+        {
+          "utf8": "네, 좋아요. 가시죠."
+        }
+      ]
+    },
+    {
+      "tStartMs": 6800,
+      "dDurationMs": 2500,
+      "segs": [
+        {
+          "utf8": "저쪽에서 커피 한 잔 할까요."
+        }
+      ]
+    }
+  ]
+}

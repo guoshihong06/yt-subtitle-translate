@@ -3,8 +3,9 @@ import { defineManifest } from '@crxjs/vite-plugin';
 export default defineManifest({
   manifest_version: 3,
   name: 'YouTube 字幕翻译',
-  description: '将 YouTube 有字幕视频提前批量翻译为简体中文并同步显示（阶段 0 骨架）',
-  version: '0.1.0',
+  description:
+    '将 YouTube 有字幕视频提前批量翻译为简体中文并同步显示（个人使用 MVP）',
+  version: '0.6.0',
   action: {
     default_popup: 'src/popup/index.html',
     default_title: 'YouTube 字幕翻译',
@@ -22,6 +23,7 @@ export default defineManifest({
     'https://www.youtube.com/*',
     'https://youtube.com/*',
   ],
+  optional_host_permissions: ['https://*/*', 'http://127.0.0.1/*', 'http://localhost/*'],
   content_scripts: [
     {
       matches: [

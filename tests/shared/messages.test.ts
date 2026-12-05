@@ -5,7 +5,11 @@ import {
   isInjectBridgeEnvelope,
   isRuntimeMessage,
 } from '@/shared/messages';
-import { MESSAGE_SOURCE, PHASE_LABEL } from '@/shared/constants';
+import {
+  EXTENSION_VERSION,
+  MESSAGE_SOURCE,
+  PHASE_LABEL,
+} from '@/shared/constants';
 
 describe('message guards', () => {
   it('accepts a valid inject bridge envelope', () => {
@@ -22,9 +26,13 @@ describe('message guards', () => {
     ).toBe(false);
   });
 
-  it('creates a PONG with the current phase label', () => {
+  it('creates a PONG with phase and version', () => {
     const pong = createPong();
     expect(isRuntimeMessage(pong)).toBe(true);
-    expect(pong).toEqual({ type: 'PONG', phase: PHASE_LABEL });
+    expect(pong).toEqual({
+      type: 'PONG',
+      phase: PHASE_LABEL,
+      version: EXTENSION_VERSION,
+    });
   });
 });
