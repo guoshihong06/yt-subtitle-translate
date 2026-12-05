@@ -35,26 +35,22 @@ export function PopupApp() {
   const [busy, setBusy] = useState(false);
   const [downloadMsg, setDownloadMsg] = useState('');
   const [downloadPct, setDownloadPct] = useState<number | null>(null);
+  const [detectError, setDetectError] = useState('');
 
   const refresh = useCallback(async () => {
     const s = await chrome.runtime.sendMessage({ type: 'GET_SETTINGS' });
     if (s?.settings) setSettings(s.settings);
     const st = await chrome.runtime.sendMessage({ type: 'GET_STATE' });
-    if (st?.state) setState(st.state);
-    else {
-      const [tab] = await chrome.tabs.query({
-        active: true,
-        currentWindow: true,
-        url: ['https://www.youtube.com/*', 'https://youtube.com/*'],
-      });
-      if (tab?.id != null) {
-        try {
-          const res = await chrome.tabs.sendMessage(tab.id, { type: 'GET_STATE' });
-          if (res?.state) setState(res.state);
-        } catch {
-          setState(null);
-        }
-      }
+    if (st?.state) {
+      setState(st.state);
+      setDetectError('');
+    } else {
+      setState(null);
+      setDetectError(
+        typeof st?.error === 'string' && st.error
+          ? st.error
+          : '未检测到 YouTube 标签页，请先打开一个 YouTube 视频页面，再点击插件图标',
+      );
     }
   }, []);
 
@@ -171,7 +167,7 @@ export function PopupApp() {
 
   const statusText = state
     ? state.statusDetail || STATUS_LABELS[state.status] || state.status
-    : '未检测到 YouTube 标签页';
+    : detectError || '未检测到 YouTube 标签页，请先打开一个 YouTube 视频页面，再点击插件图标';
 
   const channel: TranslateChannel = settings.translateChannel ?? 'basic';
   const showDownload =

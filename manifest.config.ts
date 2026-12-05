@@ -1,11 +1,12 @@
 import { defineManifest } from '@crxjs/vite-plugin';
+import { YOUTUBE_URL_PATTERNS } from './src/shared/constants';
 
 export default defineManifest({
   manifest_version: 3,
   name: 'YouTube 字幕翻译',
   description:
     'YouTube 字幕翻译：基础版用浏览器内置 Translator API，高级版用 OpenAI 兼容大模型',
-  version: '0.7.0',
+  version: '0.7.1',
   action: {
     default_popup: 'src/popup/index.html',
     default_title: 'YouTube 字幕翻译',
@@ -18,11 +19,8 @@ export default defineManifest({
     service_worker: 'src/background/index.ts',
     type: 'module',
   },
-  permissions: ['storage', 'offscreen'],
-  host_permissions: [
-    'https://www.youtube.com/*',
-    'https://youtube.com/*',
-  ],
+  permissions: ['storage', 'offscreen', 'scripting'],
+  host_permissions: [...YOUTUBE_URL_PATTERNS],
   optional_host_permissions: [
     'https://*/*',
     'http://127.0.0.1/*',
@@ -30,18 +28,12 @@ export default defineManifest({
   ],
   content_scripts: [
     {
-      matches: [
-        'https://www.youtube.com/*',
-        'https://youtube.com/*',
-      ],
+      matches: YOUTUBE_URL_PATTERNS,
       js: ['src/content/index.ts'],
       run_at: 'document_idle',
     },
     {
-      matches: [
-        'https://www.youtube.com/*',
-        'https://youtube.com/*',
-      ],
+      matches: YOUTUBE_URL_PATTERNS,
       js: ['src/inject/index.iife.ts'],
       run_at: 'document_start',
       world: 'MAIN',

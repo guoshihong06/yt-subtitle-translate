@@ -13,6 +13,7 @@ import {
   EXTENSION_NAME,
   EXTENSION_VERSION,
   PHASE_LABEL,
+  YOUTUBE_URL_PATTERNS,
 } from '@/shared/constants';
 import { createPong, isRuntimeMessage } from '@/shared/messages';
 import type {
@@ -30,6 +31,11 @@ let creatingOffscreen: Promise<void> | null = null;
 
 chrome.runtime.onInstalled.addListener((details) => {
   console.info(`[${EXTENSION_NAME}] onInstalled:`, details.reason);
+  void injectIntoOpenYoutubeTabs();
+});
+
+chrome.runtime.onStartup.addListener(() => {
+  void injectIntoOpenYoutubeTabs();
 });
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -94,27 +100,27 @@ async function handleMessage(
       return { ok: true, settings: next, redacted: redactSettings(next) };
     }
     case 'GET_STATE': {
-      const tabId =
-        sender.tab?.id ??
-        (
-          await chrome.tabs.query({
-            active: true,
-            currentWindow: true,
-            url: ['https://www.youtube.com/*', 'https://youtube.com/*'],
-          })
-        )[0]?.id;
-      if (tabId != null) {
-        try {
-          const res = await chrome.tabs.sendMessage(tabId, {
-            type: 'GET_STATE',
-          });
-          if (res?.state) lastState = res.state;
-          return res;
-        } catch {
-          /* fall through */
-        }
+      const tab = await resolveYoutubeTab(sender.tab?.id);
+      if (tab?.id == null) {
+        return {
+          ok: false,
+          reason: 'no_tab',
+          error: '未检测到 YouTube 标签页，请先打开一个 YouTube 视频页面，再点击插件图标',
+          state: lastState,
+        };
       }
-      return { ok: true, state: lastState };
+      const res = await getStateFromTab(tab.id);
+      if (res?.state) {
+        lastState = res.state;
+        return res;
+      }
+      return {
+        ok: false,
+        reason: 'need_refresh',
+        error:
+          '已找到 YouTube 页面，但页面还没有加载本扩展。请刷新该 YouTube 标签页后再打开插件',
+        state: lastState,
+      };
     }
     case 'STATE_UPDATED': {
       lastState = (message as { state?: unknown }).state ?? null;
@@ -158,12 +164,15 @@ async function handleMessage(
     case 'SELECT_TRACK':
     case 'RETRANSLATE_SENTENCE':
     case 'SEEK_TO': {
-      const [tab] = await chrome.tabs.query({
-        active: true,
-        currentWindow: true,
-        url: ['https://www.youtube.com/*', 'https://youtube.com/*'],
-      });
+      const tab = await resolveYoutubeTab();
       if (tab?.id == null) return { ok: false, error: 'no youtube tab' };
+      const ready = await ensureContentScript(tab.id);
+      if (!ready) {
+        return {
+          ok: false,
+          error: '请先刷新 YouTube 标签页后再试',
+        };
+      }
       return chrome.tabs.sendMessage(tab.id, message);
     }
     default:
@@ -316,10 +325,109 @@ async function setupOffscreenDocument(): Promise<void> {
   }
 }
 
-async function broadcastToYoutubeTabs(message: unknown): Promise<void> {
-  const tabs = await chrome.tabs.query({
-    url: ['https://www.youtube.com/*', 'https://youtube.com/*'],
+async function queryYoutubeTabs(): Promise<chrome.tabs.Tab[]> {
+  return chrome.tabs.query({ url: [...YOUTUBE_URL_PATTERNS] });
+}
+
+/** Prefer the sender tab, then the active YouTube tab, then any YouTube tab. */
+async function resolveYoutubeTab(
+  preferredTabId?: number,
+): Promise<chrome.tabs.Tab | undefined> {
+  const tabs = await queryYoutubeTabs();
+  if (tabs.length === 0) return undefined;
+  if (preferredTabId != null) {
+    const preferred = tabs.find((tab) => tab.id === preferredTabId);
+    if (preferred) return preferred;
+  }
+  const [currentWindow] = await chrome.windows.getCurrent({ populate: false }).then(
+    (w) => [w],
+    () => [undefined],
+  );
+  const currentId = currentWindow?.id;
+  const scored = [...tabs].sort((a, b) => {
+    const score = (tab: chrome.tabs.Tab) => {
+      let s = 0;
+      if (tab.active && currentId != null && tab.windowId === currentId) s += 8;
+      if (tab.active) s += 4;
+      if (currentId != null && tab.windowId === currentId) s += 2;
+      if (tab.audible) s += 1;
+      return s;
+    };
+    const diff = score(b) - score(a);
+    if (diff !== 0) return diff;
+    return (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0);
   });
+  return scored[0];
+}
+
+async function getStateFromTab(
+  tabId: number,
+): Promise<{ ok?: boolean; state?: unknown } | null> {
+  try {
+    const res = (await chrome.tabs.sendMessage(tabId, {
+      type: 'GET_STATE',
+    })) as { ok?: boolean; state?: unknown } | undefined;
+    if (res?.state) return res;
+  } catch {
+    /* content script missing */
+  }
+  const injected = await ensureContentScript(tabId);
+  if (!injected) return null;
+  try {
+    const res = (await chrome.tabs.sendMessage(tabId, {
+      type: 'GET_STATE',
+    })) as { ok?: boolean; state?: unknown } | undefined;
+    if (res?.state) return res;
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+async function ensureContentScript(tabId: number): Promise<boolean> {
+  try {
+    const res = (await chrome.tabs.sendMessage(tabId, { type: 'PING' })) as
+      | { ok?: boolean }
+      | undefined;
+    if (res?.ok) return true;
+  } catch {
+    /* inject below */
+  }
+  try {
+    const manifest = chrome.runtime.getManifest();
+    const scripts = [...(manifest.content_scripts ?? [])].sort((a, b) => {
+      const world = (cs: typeof a) =>
+        (cs as { world?: string }).world === 'MAIN' ? 0 : 1;
+      return world(a) - world(b);
+    });
+    for (const cs of scripts) {
+      if (!cs.js?.length) continue;
+      await chrome.scripting.executeScript({
+        target: { tabId, allFrames: Boolean(cs.all_frames) },
+        files: cs.js,
+        world:
+          (cs as { world?: chrome.scripting.ExecutionWorld }).world ??
+          'ISOLATED',
+      });
+    }
+    return true;
+  } catch (err) {
+    console.warn(`[${EXTENSION_NAME}] inject failed`, err);
+    return false;
+  }
+}
+
+async function injectIntoOpenYoutubeTabs(): Promise<void> {
+  const tabs = await queryYoutubeTabs();
+  for (const tab of tabs) {
+    if (tab.id != null) {
+      await ensureContentScript(tab.id);
+    }
+  }
+}
+
+async function broadcastToYoutubeTabs(message: unknown): Promise<void> {
+  const tabs = await queryYoutubeTabs();
   for (const tab of tabs) {
     if (tab.id != null) {
       void chrome.tabs.sendMessage(tab.id, message).catch(() => undefined);

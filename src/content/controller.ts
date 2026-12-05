@@ -208,6 +208,9 @@ export class ContentController {
     sendResponse: (r: unknown) => void,
   ): Promise<void> {
     switch (msg.type) {
+      case 'PING':
+        sendResponse({ ok: true, type: 'PONG' });
+        return;
       case 'GET_STATE':
         sendResponse({ ok: true, state: this.snapshot() });
         return;
