@@ -240,6 +240,15 @@ export function OptionsApp() {
         </div>
       </section>
 
+
+      <section className="ytst-section">
+        <div className="ytst-section-head">
+          <h2>网页双语对照</h2>
+          <p className="ytst-hint">
+            在弹窗中开关。开启后会按需申请网站权限；原文保留，译文显示在段落下方。YouTube 观看页不启用网页双语，避免与字幕叠加冲突。不包含 PDF、漫画 OCR、Netflix 等。
+          </p>
+        </div>
+      </section>
       <section className="ytst-section">
         <div className="ytst-section-head">
           <h2>缓存管理</h2>
