@@ -37,7 +37,11 @@ import type {
 import { InjectBridge } from './bridge';
 import { observeDomCaptions } from './domFallback';
 import { downloadJson, downloadText } from './export';
-import { hideNativeCaptions, SubtitleOverlay } from './overlay/subtitleOverlay';
+import {
+  hideNativeCaptions,
+  showNativeCaptions,
+  SubtitleOverlay,
+} from './overlay/subtitleOverlay';
 import { SubtitlePanel } from './panel/subtitlePanel';
 
 interface PlayerStatePayload {
@@ -117,6 +121,8 @@ export class ContentController {
   private playheadTimer = 0;
   private wasShowingAd = false;
   private initToken = 0;
+  private domTranslateSeq = 0;
+  private domLineCache = new Map<string, string>();
   private video: HTMLVideoElement | null = null;
   private meta = {
     videoTitle: '',
@@ -188,19 +194,42 @@ export class ContentController {
 
   private async onSettingsChanged(): Promise<void> {
     const prevChannel = this.settings?.translateChannel;
+    const wasEnabled = this.settings?.enabled;
     this.settings = await loadSettings();
     this.overlay.applySettings(this.settings);
+
+    if (!this.settings.enabled) {
+      this.scheduler?.stop();
+      this.displayCues = [];
+      this.overlay.setCues([]);
+      this.clearNativeCaptionHide();
+      const track = this.tracks.find((t) => trackKey(t) === this.selectedTrackKey);
+      void this.bridge.command('ENABLE_CAPTIONS', {
+        languageCode: track?.languageCode,
+        kind: track?.kind,
+      });
+      this.setStatus('ready', '翻译已关闭，显示 YouTube 原字幕');
+      this.publishState();
+      return;
+    }
+
+    // Translation turned on (or settings changed while on).
+    this.ensureNativeCaptionHide();
+    if (wasEnabled === false) {
+      // Prefer our overlay over native English once the user re-enables.
+      if (this.sentences.length > 0 || this.rawPayload) {
+        void this.bridge.command('HIDE_CAPTIONS');
+      }
+    }
+
     if (prevChannel && prevChannel !== this.settings.translateChannel) {
       this.scheduler?.stop();
       this.scheduler = null;
     }
     this.rebuildDisplay();
-    if (this.settings.enabled && this.sentences.length > 0) {
+    if (this.sentences.length > 0) {
       const track = this.tracks.find((t) => trackKey(t) === this.selectedTrackKey);
       await this.hydrateCacheAndTranslate(track);
-    } else if (!this.settings.enabled) {
-      this.scheduler?.stop();
-      this.rebuildDisplay();
     }
     this.publishState();
   }
@@ -341,6 +370,8 @@ export class ContentController {
     this.acquisition = 'none';
     this.domFallbackObserver?.disconnect();
     this.domFallbackObserver = null;
+    this.domTranslateSeq += 1;
+    this.domLineCache.clear();
     this.overlay.setCues([]);
     this.panel.setData([], new Map());
   }
@@ -359,8 +390,11 @@ export class ContentController {
       this.overlay.applySettings(this.settings);
       this.overlay.start();
       this.startPlayheadTicker();
-      this.nativeCaptionObserver?.disconnect();
-      this.nativeCaptionObserver = hideNativeCaptions();
+      if (this.settings?.enabled) {
+        this.ensureNativeCaptionHide();
+      } else {
+        this.clearNativeCaptionHide();
+      }
       this.resizeObserver?.disconnect();
       this.resizeObserver = new ResizeObserver(() => {
         this.overlay.applySettings(this.settings);
@@ -520,20 +554,87 @@ export class ContentController {
     this.setStatus('degraded_dom');
     this.domFallbackObserver?.disconnect();
     this.domFallbackObserver = observeDomCaptions((text) => {
-      const t = this.video?.currentTime ?? 0;
-      this.displayCues = [
-        {
-          id: 0,
-          start: Math.max(0, t - 0.2),
-          end: t + 3,
-          text,
-          pending: true,
-        },
-      ];
-      this.overlay.setCues(this.displayCues);
+      void this.onDomCaptionLine(text);
     });
-    // Still try enabling captions so DOM has something
+    // Keep captions enabled so DOM text keeps updating; CSS hides the English.
     void this.bridge.command('ENABLE_CAPTIONS');
+    if (this.settings?.enabled) this.ensureNativeCaptionHide();
+  }
+
+  /**
+   * Live-translate one visible caption line (Immersive-like degraded path).
+   * Never paints English onto the overlay while translation is enabled —
+   * that was the main "opened translation but still English" failure mode.
+   */
+  private async onDomCaptionLine(text: string): Promise<void> {
+    const line = text.trim();
+    if (!line) return;
+    const t = this.video?.currentTime ?? 0;
+    const window = {
+      id: 0,
+      start: Math.max(0, t - 0.2),
+      end: t + 3.5,
+      text: '',
+      pending: true as boolean,
+    };
+
+    if (!this.settings?.enabled) {
+      // Translation off: leave native CC alone (we already un-hid it).
+      return;
+    }
+
+    const cached = this.domLineCache.get(line);
+    if (cached) {
+      this.displayCues = [{ ...window, text: cached, pending: false }];
+      this.overlay.setCues(this.displayCues);
+      return;
+    }
+
+    // Clear English from overlay immediately; fill in Chinese when ready.
+    this.displayCues = [window];
+    this.overlay.setCues(this.displayCues);
+
+    const seq = ++this.domTranslateSeq;
+    try {
+      const translator = new BackgroundTranslator(() => ({
+        channel: this.settings!.translateChannel ?? 'basic',
+        apiBaseUrl: this.settings!.apiBaseUrl,
+        apiModel: this.settings!.apiModel,
+        apiKey: this.settings!.apiKey,
+        glossary: this.settings!.glossary,
+        targetLang: this.settings!.targetLang,
+        sourceLang: this.tracks.find((tr) => trackKey(tr) === this.selectedTrackKey)
+          ?.languageCode,
+        meta: this.meta,
+      }));
+      const items = await translator.translate({
+        items: [{ id: 0, text: line }],
+        targetLang: this.settings.targetLang,
+        sourceLang: this.tracks.find((tr) => trackKey(tr) === this.selectedTrackKey)
+          ?.languageCode,
+      });
+      if (seq !== this.domTranslateSeq) return;
+      const zh = items[0]?.text?.trim();
+      if (!zh) return;
+      this.domLineCache.set(line, zh);
+      if (this.domLineCache.size > 200) {
+        const first = this.domLineCache.keys().next().value;
+        if (first != null) this.domLineCache.delete(first);
+      }
+      this.displayCues = [{ ...window, text: zh, pending: false }];
+      this.overlay.setCues(this.displayCues);
+    } catch (err) {
+      if (seq !== this.domTranslateSeq) return;
+      const msg = err instanceof Error ? err.message : String(err);
+      // Surface model-download / unavailable without falling back to English.
+      if (/need_download|下载/i.test(msg)) {
+        this.setStatus('need_model_download', msg);
+        this.showOverlayNotice('请在扩展弹窗点击「下载浏览器翻译模型」');
+      } else if (/unavailable|不支持/i.test(msg)) {
+        this.setStatus('translator_unavailable', msg);
+      }
+      // Keep overlay blank rather than painting English.
+    }
   }
 
   private async reloadSelectedTrack(): Promise<void> {
@@ -614,7 +715,9 @@ export class ContentController {
       (!this.settings.apiKey || !this.settings.apiBaseUrl || !this.settings.apiModel)
     ) {
       this.setStatus('missing_api_key');
-      this.rebuildDisplay();
+      this.showOverlayNotice(
+        '未配置 API，请改用基础版或在高级设置中填写',
+      );
       return;
     }
 
@@ -628,13 +731,15 @@ export class ContentController {
       }).catch(() => null);
       if (!avail?.translatorPresent || avail?.availability === 'unavailable') {
         this.setStatus('translator_unavailable');
-        this.rebuildDisplay();
+        this.showOverlayNotice(
+          '浏览器翻译不可用（需 Chrome 138+），或改用高级设置',
+        );
         return;
       }
       if (avail.availability === 'downloadable') {
         this.setStatus('need_model_download');
-        // Still show originals; user must click download in popup (user gesture)
-        this.rebuildDisplay();
+        // Do not paint English onto the overlay — prompt the user instead.
+        this.showOverlayNotice('请在扩展弹窗点击「下载浏览器翻译模型」');
         return;
       }
       if (avail.availability === 'downloading') {
@@ -816,15 +921,47 @@ export class ContentController {
   }
 
   private rebuildDisplay(map?: Map<number, string>): void {
+    if (!this.settings?.enabled) {
+      this.displayCues = [];
+      this.overlay.setCues([]);
+      return;
+    }
     const translations = map ?? this.scheduler?.getTranslated() ?? new Map();
-    this.displayCues = mapTranslationsToTimeline(this.sentences, translations);
-    // When bilingual off, still keep originals only if pending
-    if (!this.settings?.bilingual) {
+    // Chinese-only mode: blank pending cues so English source is never shown
+    // as if it were the translation (manual-enable confusion vs Immersive).
+    this.displayCues = mapTranslationsToTimeline(this.sentences, translations, {
+      pendingDisplay: this.settings.bilingual ? 'source' : 'blank',
+    });
+    if (!this.settings.bilingual) {
       this.displayCues = this.displayCues.map((c) => ({
         ...c,
         original: undefined,
       }));
     }
+    this.overlay.setCues(this.displayCues);
+  }
+
+  private ensureNativeCaptionHide(): void {
+    this.nativeCaptionObserver?.disconnect();
+    this.nativeCaptionObserver = hideNativeCaptions();
+  }
+
+  private clearNativeCaptionHide(): void {
+    showNativeCaptions(document, this.nativeCaptionObserver);
+    this.nativeCaptionObserver = null;
+  }
+
+  private showOverlayNotice(text: string): void {
+    const t = this.video?.currentTime ?? 0;
+    this.displayCues = [
+      {
+        id: 0,
+        start: Math.max(0, t - 0.5),
+        end: t + 12,
+        text,
+        pending: true,
+      },
+    ];
     this.overlay.setCues(this.displayCues);
   }
 

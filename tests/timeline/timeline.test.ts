@@ -70,6 +70,21 @@ describe('timeline mapping', () => {
     }
   });
 
+
+  it('can blank pending cues so English source is not painted', () => {
+    const cues = mapTranslationsToTimeline(
+      sentences,
+      new Map([[0, '你好世界']]),
+      { pendingDisplay: 'blank' },
+    );
+    const pending = cues.filter((c) => c.sentenceId === 1);
+    expect(pending.length).toBeGreaterThan(0);
+    expect(pending.every((c) => c.pending && c.text === '')).toBe(true);
+    expect(cues.some((c) => c.sentenceId === 0 && c.text === '你好世界')).toBe(
+      true,
+    );
+  });
+
   it('binary searches active cue and applies display lead', () => {
     const cues = mapTranslationsToTimeline(
       sentences,

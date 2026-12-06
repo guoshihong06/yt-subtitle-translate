@@ -2,7 +2,7 @@
 export const EXTENSION_NAME = 'YouTube 字幕翻译';
 
 /** Semver (keep in sync with package.json / manifest) */
-export const EXTENSION_VERSION = '0.7.7';
+export const EXTENSION_VERSION = '0.7.8';
 
 /** postMessage channel marker between MAIN-world inject and content script */
 /** Chrome match patterns for YouTube pages (tabs.query + content_scripts) */

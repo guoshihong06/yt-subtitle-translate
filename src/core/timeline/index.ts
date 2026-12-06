@@ -7,6 +7,13 @@ export interface TimelineOptions {
   maxDisplayLines?: number;
   /** Seconds to open a cue early (display lead). Applied in findCueIndexAt. */
   displayLeadSec?: number;
+  /**
+   * How to render cues that still lack a translation.
+   * - source (default): show original English/source text
+   * - blank: show empty primary text so the overlay does not look like
+   *   "translation stayed English" while native CC is hidden
+   */
+  pendingDisplay?: 'source' | 'blank';
 }
 
 const SPLIT_PUNCT = /(?<=[，,、；;：:.!?。！？…])/;
@@ -24,6 +31,7 @@ export function mapTranslationsToTimeline(
   const minMs = options.minCueDisplayMs ?? DEFAULTS.minCueDisplayMs;
   const maxLineChars = options.maxLineChars ?? DEFAULTS.maxLineChars;
   const maxLines = options.maxDisplayLines ?? DEFAULTS.maxDisplayLines;
+  const pendingDisplay = options.pendingDisplay ?? 'source';
   const get =
     translations instanceof Map
       ? (id: number) => translations.get(id)
@@ -33,7 +41,9 @@ export function mapTranslationsToTimeline(
 
   for (const s of sentences) {
     const translated = get(s.id);
-    const primary = (translated ?? s.text).trim();
+    const primary = (
+      translated ?? (pendingDisplay === 'blank' ? '' : s.text)
+    ).trim();
     const segments = splitForDisplay(primary, maxLineChars, maxLines);
     const totalChars = segments.reduce((n, t) => n + Math.max(t.length, 1), 0);
     // Keep the natural spoken window; never invent overflow past s.end.

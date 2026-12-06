@@ -215,24 +215,73 @@ function applyPreset(
   }
 }
 
-/** Hide YouTube's native caption window */
+const NATIVE_HIDE_STYLE_ID = 'ytst-hide-native-captions';
+
+/**
+ * Hide YouTube's native caption window aggressively.
+ * Opacity alone is not enough on some player builds; Immersive-style
+ * extensions typically use display/visibility so English CC cannot sit
+ * on top of (or instead of) our translated overlay.
+ */
 export function hideNativeCaptions(doc: Document = document): MutationObserver {
-  const styleId = 'ytst-hide-native-captions';
-  if (!doc.getElementById(styleId)) {
-    const style = doc.createElement('style');
-    style.id = styleId;
-    style.textContent = `
-      .caption-window, .ytp-caption-window-container {
-        opacity: 0 !important; pointer-events: none !important;
-      }
-    `;
+  let style = doc.getElementById(NATIVE_HIDE_STYLE_ID) as HTMLStyleElement | null;
+  if (!style) {
+    style = doc.createElement('style');
+    style.id = NATIVE_HIDE_STYLE_ID;
     doc.documentElement.appendChild(style);
   }
-  const obs = new MutationObserver(() => {
-    doc.querySelectorAll('.caption-window').forEach((n) => {
-      (n as HTMLElement).style.opacity = '0';
-    });
-  });
+  style.textContent = `
+    .ytp-caption-window-container,
+    .caption-window,
+    .captions-text,
+    .ytp-caption-segment {
+      opacity: 0 !important;
+      visibility: hidden !important;
+      pointer-events: none !important;
+    }
+    .caption-window,
+    .ytp-caption-window-container .caption-window {
+      display: none !important;
+    }
+    video::cue,
+    video::-webkit-media-text-track-display {
+      display: none !important;
+    }
+  `;
+  const hideNode = (n: Element) => {
+    const el = n as HTMLElement;
+    el.style.setProperty('opacity', '0', 'important');
+    el.style.setProperty('visibility', 'hidden', 'important');
+    el.style.setProperty('display', 'none', 'important');
+  };
+  const sweep = () => {
+    doc
+      .querySelectorAll(
+        '.caption-window, .ytp-caption-window-container .ytp-caption-segment, .captions-text',
+      )
+      .forEach(hideNode);
+  };
+  sweep();
+  const obs = new MutationObserver(sweep);
   obs.observe(doc.documentElement, { childList: true, subtree: true });
   return obs;
+}
+
+/** Undo hideNativeCaptions — used when the user turns translation off. */
+export function showNativeCaptions(
+  doc: Document = document,
+  observer?: MutationObserver | null,
+): void {
+  observer?.disconnect();
+  doc.getElementById(NATIVE_HIDE_STYLE_ID)?.remove();
+  doc
+    .querySelectorAll(
+      '.caption-window, .ytp-caption-window-container .ytp-caption-segment, .captions-text',
+    )
+    .forEach((n) => {
+      const el = n as HTMLElement;
+      el.style.removeProperty('opacity');
+      el.style.removeProperty('visibility');
+      el.style.removeProperty('display');
+    });
 }

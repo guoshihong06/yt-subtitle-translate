@@ -4,7 +4,7 @@ A Chrome Manifest V3 extension that overlays Simplified Chinese translations on 
 
 Chrome Manifest V3 扩展：在观看**有字幕**的 YouTube 外语视频时，把字幕翻译成**简体中文**，并叠在画面上，与播放进度同步。
 
-当前版本：**0.7.7**  
+当前版本：**0.7.8**  
 许可：[MIT License](./LICENSE)（Copyright © 2026 Shihong Guo）
 
 目前没有账号系统，也没有云端字幕缓存，这是有意的：翻译默认在本机完成；只有你主动改用高级设置时，才会把字幕文本发到你自己配置的 API。
