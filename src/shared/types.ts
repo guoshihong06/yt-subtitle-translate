@@ -113,7 +113,8 @@ export type RuntimeMessageType =
   | 'SELECT_TRACK'
   | 'ENSURE_TRANSLATOR_MODEL'
   | 'TRANSLATOR_DOWNLOAD_PROGRESS'
-  | 'GET_TRANSLATOR_AVAILABILITY';
+  | 'GET_TRANSLATOR_AVAILABILITY'
+  | 'RETRY_TRANSLATE';
 
 export interface RuntimeMessageBase {
   type: RuntimeMessageType;
@@ -126,7 +127,6 @@ export interface PingMessage extends RuntimeMessageBase {
 
 export interface PongMessage extends RuntimeMessageBase {
   type: 'PONG';
-  phase: string;
   version: string;
 }
 

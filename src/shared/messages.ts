@@ -1,7 +1,6 @@
 import {
   EXTENSION_VERSION,
   MESSAGE_SOURCE,
-  PHASE_LABEL,
 } from './constants';
 import type {
   InjectBridgeEnvelope,
@@ -35,7 +34,6 @@ export function isRuntimeMessage(value: unknown): value is RuntimeMessage {
 export function createPong(): PongMessage {
   return {
     type: 'PONG',
-    phase: PHASE_LABEL,
     version: EXTENSION_VERSION,
   };
 }

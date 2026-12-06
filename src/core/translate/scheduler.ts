@@ -27,6 +27,8 @@ export interface TranslateSchedulerOptions {
 /**
  * Prefetch translator: prioritize sentences after playhead,
  * first small batch then larger batches, concurrency capped, retries with backoff.
+ * When the next untranslated sentence is near the playhead, use batch size 1
+ * so the currently audible line is not stuck behind a large batch.
  */
 export class TranslateScheduler {
   private readonly translated = new Map<number, string>();
@@ -83,34 +85,47 @@ export class TranslateScheduler {
   }
 
   private rebuildQueue(): void {
-    const first = this.opts.firstBatchSize ?? DEFAULTS.firstBatchSize;
-    const later = this.opts.laterBatchSize ?? DEFAULTS.laterBatchSize;
     const should =
       this.opts.shouldTranslate ?? ((id: number) => !this.translated.has(id));
 
     const pending = this.sentences
       .filter((s) => should(s.id) && !this.inFlight.has(s.id))
       .sort((a, b) => {
-        const da = a.start >= this.playhead ? a.start - this.playhead : 1e9 + a.start;
-        const db = b.start >= this.playhead ? b.start - this.playhead : 1e9 + b.start;
-        return da - db;
+        // Prefer: currently playing / imminent first, then upcoming, then past.
+        const score = (s: Sentence) => {
+          if (s.start <= this.playhead && this.playhead < s.end) return -1e6 + s.start;
+          if (s.start >= this.playhead) return s.start - this.playhead;
+          return 1e9 + (this.playhead - s.end);
+        };
+        return score(a) - score(b);
       })
       .map((s) => s.id);
 
-    // Keep first-batch preference near playhead by ordering only; batch sizes applied in pump
     this.queue = pending;
-    void first;
-    void later;
+  }
+
+  private nextBatchSize(): number {
+    const first = this.opts.firstBatchSize ?? DEFAULTS.firstBatchSize;
+    const later = this.opts.laterBatchSize ?? DEFAULTS.laterBatchSize;
+    const headId = this.queue[0];
+    if (headId == null) return later;
+    const head = this.sentences.find((s) => s.id === headId);
+    if (head) {
+      // Urgent: now-playing or within ~8s ahead — translate one at a time.
+      const imminent =
+        (head.start <= this.playhead && this.playhead < head.end) ||
+        (head.start >= this.playhead && head.start - this.playhead <= 8);
+      if (imminent) return 1;
+    }
+    return this.translated.size === 0 ? first : later;
   }
 
   private async pump(): Promise<void> {
     const maxConcurrent =
       this.opts.maxConcurrent ?? DEFAULTS.maxConcurrentTranslate;
-    const first = this.opts.firstBatchSize ?? DEFAULTS.firstBatchSize;
-    const later = this.opts.laterBatchSize ?? DEFAULTS.laterBatchSize;
 
     while (!this.stopped && this.active < maxConcurrent && this.queue.length > 0) {
-      const batchSize = this.translated.size === 0 ? first : later;
+      const batchSize = this.nextBatchSize();
       const batch: number[] = [];
       while (batch.length < batchSize && this.queue.length > 0) {
         const id = this.queue.shift()!;

@@ -8,7 +8,6 @@ import {
 import {
   EXTENSION_VERSION,
   MESSAGE_SOURCE,
-  PHASE_LABEL,
 } from '@/shared/constants';
 
 describe('message guards', () => {
@@ -26,13 +25,13 @@ describe('message guards', () => {
     ).toBe(false);
   });
 
-  it('creates a PONG with phase and version', () => {
+  it('creates a PONG with version and no phase badge', () => {
     const pong = createPong();
     expect(isRuntimeMessage(pong)).toBe(true);
     expect(pong).toEqual({
       type: 'PONG',
-      phase: PHASE_LABEL,
       version: EXTENSION_VERSION,
     });
+    expect('phase' in pong).toBe(false);
   });
 });

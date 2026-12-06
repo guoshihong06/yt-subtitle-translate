@@ -5,14 +5,16 @@ export interface TimelineOptions {
   minCueDisplayMs?: number;
   maxLineChars?: number;
   maxDisplayLines?: number;
+  /** Seconds to open a cue early (display lead). Applied in findCueIndexAt. */
+  displayLeadSec?: number;
 }
 
 const SPLIT_PUNCT = /(?<=[，,、；;：:.!?。！？…])/;
 
 /**
  * Map one translated sentence onto the source time range.
- * Overly long text is split into ≤ maxDisplayLines segments by punctuation
- * or character ratio; min duration enforced; adjacent ranges de-overlapped.
+ * Segments are fitted inside [start, end] so min-duration padding cannot
+ * push later sentences later (that caused audible "Chinese after English").
  */
 export function mapTranslationsToTimeline(
   sentences: Sentence[],
@@ -34,18 +36,26 @@ export function mapTranslationsToTimeline(
     const primary = (translated ?? s.text).trim();
     const segments = splitForDisplay(primary, maxLineChars, maxLines);
     const totalChars = segments.reduce((n, t) => n + Math.max(t.length, 1), 0);
-    const span = Math.max(s.end - s.start, minMs / 1000);
+    // Keep the natural spoken window; never invent overflow past s.end.
+    const span = Math.max(s.end - s.start, 0.05);
     let cursor = s.start;
 
     for (let i = 0; i < segments.length; i++) {
       const ratio = Math.max(segments[i].length, 1) / totalChars;
-      let dur = span * ratio;
+      let end: number;
       if (i === segments.length - 1) {
-        dur = Math.max(s.end - cursor, minMs / 1000);
+        end = s.start + span;
       } else {
-        dur = Math.max(dur, minMs / 1000);
+        end = cursor + span * ratio;
+        // Soft floor inside the sentence only — borrow from later segments,
+        // do not extend past s.end.
+        const remainingSegs = segments.length - i;
+        const minDur = Math.min(minMs / 1000, span / remainingSegs);
+        if (end - cursor < minDur) {
+          end = Math.min(cursor + minDur, s.start + span);
+        }
       }
-      const end = cursor + dur;
+      if (end < cursor) end = cursor;
       raw.push({
         id: raw.length,
         start: cursor,
@@ -116,6 +126,11 @@ function splitForDisplay(
   return out.filter(Boolean);
 }
 
+/**
+ * De-overlap without delaying later cues: shrink the previous cue's end to
+ * the next cue's start whenever possible. That keeps Chinese aligned to
+ * sentence.start instead of sliding later through the video.
+ */
 function resolveOverlaps(cues: DisplayCue[], minDur: number): DisplayCue[] {
   if (cues.length === 0) return [];
   const sorted = [...cues].sort((a, b) => a.start - b.start || a.end - b.end);
@@ -123,30 +138,42 @@ function resolveOverlaps(cues: DisplayCue[], minDur: number): DisplayCue[] {
     const prev = sorted[i - 1];
     const cur = sorted[i];
     if (cur.start < prev.end) {
-      // Shrink previous if possible, else push current
-      const mid = (prev.start + cur.end) / 2;
-      if (mid - prev.start >= minDur && cur.end - mid >= minDur) {
-        prev.end = mid;
-        cur.start = mid;
+      // Prefer not delaying the upcoming cue (speech timing).
+      if (cur.start - prev.start >= minDur * 0.35) {
+        prev.end = cur.start;
+      } else if (cur.end - cur.start >= minDur * 0.35) {
+        // Previous is too short to shrink — nudge current start forward slightly
+        // but never past its natural mid-point.
+        const maxPush = Math.min(prev.end, (cur.start + cur.end) / 2);
+        cur.start = maxPush;
+        if (cur.end < cur.start) cur.end = cur.start + Math.min(minDur, 0.4);
       } else {
-        cur.start = prev.end;
-        if (cur.end - cur.start < minDur) {
-          cur.end = cur.start + minDur;
-        }
+        prev.end = cur.start;
       }
     }
   }
   return sorted.map((c, id) => ({ ...c, id }));
 }
 
-/** Binary search display cue index for currentTime */
+/**
+ * Find display cue index for currentTime.
+ * With leadSec > 0, a cue becomes active leadSec seconds before its start
+ * (still ends at cue.end). If the lead window overlaps the previous cue,
+ * prefer the later cue so the next translation appears slightly early
+ * instead of lingering on the previous line.
+ */
 export function findCueIndexAt(
   cues: DisplayCue[],
   time: number,
+  leadSec: number = DEFAULTS.displayLeadSec,
 ): number {
+  if (cues.length === 0) return -1;
+  const lead = Math.max(0, leadSec);
+
+  // Binary search for any cue whose natural range contains time.
   let lo = 0;
   let hi = cues.length - 1;
-  let ans = -1;
+  let exact = -1;
   while (lo <= hi) {
     const mid = (lo + hi) >> 1;
     const c = cues[mid];
@@ -155,10 +182,34 @@ export function findCueIndexAt(
     } else if (time >= c.end) {
       lo = mid + 1;
     } else {
-      return mid;
+      exact = mid;
+      break;
     }
-    if (c.start <= time) ans = mid;
   }
-  if (ans >= 0 && time >= cues[ans].start && time < cues[ans].end) return ans;
+
+  // Check whether a later cue is within its lead window.
+  let upcoming = -1;
+  // Candidate starts at lo after the search (first cue with start > time),
+  // or exact+1 when we hit an exact match.
+  const from = exact >= 0 ? exact + 1 : lo;
+  for (let i = from; i < cues.length; i++) {
+    const c = cues[i];
+    if (c.start - lead > time) break;
+    if (time < c.end) upcoming = i;
+  }
+
+  if (upcoming >= 0) return upcoming;
+  if (exact >= 0) return exact;
+
+  // Pure lead into the first future cue (gap before it).
+  if (from < cues.length) {
+    const c = cues[from];
+    if (time >= c.start - lead && time < c.end) return from;
+  }
+  // Or lead/overlap on a previous cue when time fell in a tiny gap.
+  if (hi >= 0) {
+    const c = cues[hi];
+    if (time >= c.start - lead && time < c.end) return hi;
+  }
   return -1;
 }

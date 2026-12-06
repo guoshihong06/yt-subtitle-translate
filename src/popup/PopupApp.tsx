@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   EXTENSION_NAME,
   EXTENSION_VERSION,
-  PHASE_LABEL,
   STATUS_LABELS,
 } from '@/shared/constants';
 import type {
@@ -152,11 +151,13 @@ export function PopupApp() {
         setDownloadMsg('模型已就绪（经 offscreen）。');
       }
 
-      // Nudge content script to retry hydrate
+      // Nudge content script to retry hydrate (SET_SETTINGS is a no-op
+      // when the channel is already basic, so also send RETRY_TRANSLATE).
       await chrome.runtime.sendMessage({
         type: 'SET_SETTINGS',
         payload: { translateChannel: 'basic' },
       });
+      await chrome.runtime.sendMessage({ type: 'RETRY_TRANSLATE' });
       await refreshSettings();
       await refreshState();
     } catch (err) {
@@ -178,18 +179,39 @@ export function PopupApp() {
       state?.status === 'translator_unavailable' ||
       downloadMsg.length > 0);
 
+  const statusTone =
+    !state ||
+    state.status === 'need_model_download' ||
+    state.status === 'translator_unavailable' ||
+    state.status === 'translate_failed' ||
+    state.status === 'missing_api_key' ||
+    detectError
+      ? 'warn'
+      : 'ok';
+
+  const translated = state?.translatedCount ?? 0;
+  const total = state?.sentenceCount ?? 0;
+  const progressPct =
+    total > 0 ? Math.min(100, Math.round((translated / total) * 100)) : null;
+
   return (
     <div className="popup">
       <header className="popup__header">
-        <h1>{EXTENSION_NAME}</h1>
-        <span className="badge">{PHASE_LABEL}</span>
+        <div>
+          <h1>{EXTENSION_NAME}</h1>
+          <p className="ytst-subtitle">把 YouTube 字幕译成简体中文并叠在画面上</p>
+        </div>
+        <span className="ytst-version">v{EXTENSION_VERSION}</span>
       </header>
-      <p className="muted">v{EXTENSION_VERSION}</p>
 
-      <section className="card">
-        <label className="row">
-          <span>翻译渠道</span>
+      <section className="ytst-section">
+        <div className="ytst-section-head">
+          <h2 className="ytst-section-title">翻译渠道</h2>
+        </div>
+        <label className="ytst-row">
+          <span className="ytst-label">当前渠道</span>
           <select
+            className="ytst-select"
             value={channel}
             onChange={(e) =>
               void patch({
@@ -197,102 +219,140 @@ export function PopupApp() {
               })
             }
           >
-            <option value="basic">基础版（浏览器内置，无需 Key）</option>
+            <option value="basic">基础版（浏览器内置）</option>
             <option value="advanced">高级设置（大模型 API）</option>
           </select>
         </label>
-        <p className="muted">
+        <p className="ytst-hint">
           {channel === 'basic'
-            ? '基础版使用 Chrome Translator API，一般不应用术语表与标题/简介上下文。'
-            : '高级版使用你配置的 OpenAI 兼容接口，支持术语表与上下文。'}
+            ? '使用 Chrome Translator API，无需 Key；一般不应用术语表与标题/简介上下文。'
+            : '使用你配置的 OpenAI 兼容接口，支持术语表与上下文。'}
         </p>
       </section>
 
-      <section className="card">
-        <label className="row">
-          <span>启用翻译</span>
-          <input
-            type="checkbox"
-            checked={settings.enabled}
-            onChange={(e) => void patch({ enabled: e.target.checked })}
-          />
-        </label>
-        <label className="row">
-          <span>目标语言</span>
-          <select
-            value={settings.targetLang}
-            onChange={(e) => void patch({ targetLang: e.target.value })}
-          >
-            <option value="zh-CN">简体中文</option>
-          </select>
-        </label>
-        <label className="row">
-          <span>显示模式</span>
-          <select
-            value={settings.bilingual ? 'bilingual' : 'zh-only'}
-            onChange={(e) =>
-              void patch({ bilingual: e.target.value === 'bilingual' })
-            }
-          >
-            <option value="zh-only">仅中文</option>
-            <option value="bilingual">双语</option>
-          </select>
-        </label>
-        <label className="row">
-          <span>字号</span>
-          <input
-            type="range"
-            min={14}
-            max={40}
-            value={settings.fontSize}
-            onChange={(e) => void patch({ fontSize: Number(e.target.value) })}
-          />
-          <span>{settings.fontSize}</span>
-        </label>
-        <label className="row">
-          <span>上移</span>
-          <input
-            type="range"
-            min={24}
-            max={200}
-            value={settings.positionBottomPx}
-            onChange={(e) =>
-              void patch({ positionBottomPx: Number(e.target.value) })
-            }
-          />
-        </label>
-        <label className="row">
-          <span>样式</span>
-          <select
-            value={settings.stylePreset}
-            onChange={(e) =>
-              void patch({
-                stylePreset: e.target.value as SubtitleStylePreset,
-              })
-            }
-          >
-            <option value="outline">描边</option>
-            <option value="soft-bg">轻底色</option>
-            <option value="classic">经典底</option>
-          </select>
-        </label>
-        <label className="row">
-          <span>透明度</span>
-          <input
-            type="range"
-            min={0.4}
-            max={1}
-            step={0.05}
-            value={settings.opacity}
-            onChange={(e) => void patch({ opacity: Number(e.target.value) })}
-          />
-        </label>
+      <section className="ytst-section">
+        <div className="ytst-section-head">
+          <h2 className="ytst-section-title">字幕显示</h2>
+        </div>
+        <div className="ytst-field-list">
+          <label className="ytst-row">
+            <span className="ytst-label">启用翻译</span>
+            <span className="ytst-switch">
+              <input
+                type="checkbox"
+                checked={settings.enabled}
+                onChange={(e) => void patch({ enabled: e.target.checked })}
+                aria-label="启用翻译"
+              />
+              <span className="ytst-switch__track" />
+            </span>
+          </label>
+
+          <label className="ytst-row">
+            <span className="ytst-label">目标语言</span>
+            <select
+              className="ytst-select"
+              value={settings.targetLang}
+              onChange={(e) => void patch({ targetLang: e.target.value })}
+            >
+              <option value="zh-CN">简体中文</option>
+            </select>
+          </label>
+
+          <label className="ytst-row">
+            <span className="ytst-label">显示模式</span>
+            <select
+              className="ytst-select"
+              value={settings.bilingual ? 'bilingual' : 'zh-only'}
+              onChange={(e) =>
+                void patch({ bilingual: e.target.value === 'bilingual' })
+              }
+            >
+              <option value="zh-only">仅中文</option>
+              <option value="bilingual">双语</option>
+            </select>
+          </label>
+
+          <div className="ytst-row-stack">
+            <div className="ytst-row-meta">
+              <span className="ytst-label">字号</span>
+              <span className="ytst-value">{settings.fontSize}px</span>
+            </div>
+            <input
+              className="ytst-range"
+              type="range"
+              min={14}
+              max={40}
+              value={settings.fontSize}
+              onChange={(e) => void patch({ fontSize: Number(e.target.value) })}
+              aria-label="字号"
+            />
+          </div>
+
+          <div className="ytst-row-stack">
+            <div className="ytst-row-meta">
+              <span className="ytst-label">上移</span>
+              <span className="ytst-value">{settings.positionBottomPx}px</span>
+            </div>
+            <input
+              className="ytst-range"
+              type="range"
+              min={24}
+              max={200}
+              value={settings.positionBottomPx}
+              onChange={(e) =>
+                void patch({ positionBottomPx: Number(e.target.value) })
+              }
+              aria-label="上移"
+            />
+          </div>
+
+          <label className="ytst-row">
+            <span className="ytst-label">样式</span>
+            <select
+              className="ytst-select"
+              value={settings.stylePreset}
+              onChange={(e) =>
+                void patch({
+                  stylePreset: e.target.value as SubtitleStylePreset,
+                })
+              }
+            >
+              <option value="outline">描边</option>
+              <option value="soft-bg">轻底色</option>
+              <option value="classic">经典底</option>
+            </select>
+          </label>
+
+          <div className="ytst-row-stack">
+            <div className="ytst-row-meta">
+              <span className="ytst-label">透明度</span>
+              <span className="ytst-value">
+                {Math.round(settings.opacity * 100)}%
+              </span>
+            </div>
+            <input
+              className="ytst-range"
+              type="range"
+              min={0.4}
+              max={1}
+              step={0.05}
+              value={settings.opacity}
+              onChange={(e) => void patch({ opacity: Number(e.target.value) })}
+              aria-label="透明度"
+            />
+          </div>
+        </div>
       </section>
 
-      <section className="card">
-        <label className="row">
-          <span>源字幕轨道</span>
+      <section className="ytst-section">
+        <div className="ytst-section-head">
+          <h2 className="ytst-section-title">源字幕轨道</h2>
+        </div>
+        <label className="ytst-row">
+          <span className="ytst-label">轨道</span>
           <select
+            className="ytst-select"
             value={state?.selectedTrackKey ?? ''}
             disabled={!state?.tracks?.length}
             onChange={(e) =>
@@ -314,42 +374,81 @@ export function PopupApp() {
         </label>
       </section>
 
-      <section className="card status">
-        <div className="row">
-          <span>状态</span>
-          <strong>{statusText}</strong>
+      <section className="ytst-section">
+        <div
+          className={
+            statusTone === 'warn' ? 'ytst-status ytst-status--warn' : 'ytst-status'
+          }
+        >
+          <span className="ytst-status__label">状态</span>
+          <p className="ytst-status__text">{statusText}</p>
+          {state?.videoId ? (
+            <p className="ytst-status__meta">
+              {state.translateChannel ?? channel} · {state.videoId} ·{' '}
+              {state.acquisition ?? '—'}
+              {progressPct != null
+                ? ` · 已译 ${translated}/${total}（${progressPct}%）`
+                : ''}
+              {state.cacheHit ? ' · 缓存命中' : ''}
+            </p>
+          ) : null}
+          {progressPct != null && state?.status === 'translating' ? (
+            <div className="ytst-progress" aria-hidden="true">
+              <div className="ytst-progress__bar">
+                <div
+                  className="ytst-progress__fill"
+                  style={{ width: `${progressPct}%` }}
+                />
+              </div>
+            </div>
+          ) : null}
         </div>
-        {state?.videoId ? (
-          <p className="muted">
-            渠道 {state.translateChannel ?? channel} · 视频 {state.videoId} ·
-            获取 {state.acquisition ?? '—'} · 句数 {state.sentenceCount ?? 0} ·
-            已译 {state.translatedCount ?? 0}
-            {state.cacheHit ? ' · 缓存命中' : ''}
-          </p>
-        ) : null}
 
         {showDownload ? (
           <div className="download-box">
-            <p className="muted">
-              首次使用基础版可能需要下载浏览器端翻译模型（Chrome 官方 Translator
+            <p className="ytst-hint">
+              首次使用基础版可能需要下载浏览器端翻译模型（Chrome Translator
               API）。请点击下方按钮（需用户手势）。
             </p>
             {downloadPct != null ? (
-              <p className="muted">进度：{Math.round(downloadPct * 100)}%</p>
+              <div className="ytst-progress">
+                <div className="ytst-row-meta">
+                  <span className="ytst-hint">模型下载</span>
+                  <span className="ytst-value">
+                    {Math.round(downloadPct * 100)}%
+                  </span>
+                </div>
+                <div className="ytst-progress__bar">
+                  <div
+                    className="ytst-progress__fill"
+                    style={{ width: `${Math.round(downloadPct * 100)}%` }}
+                  />
+                </div>
+              </div>
             ) : null}
-            {downloadMsg ? <p className="muted">{downloadMsg}</p> : null}
-            <button type="button" disabled={busy} onClick={() => void downloadModel()}>
+            {downloadMsg ? <p className="ytst-hint">{downloadMsg}</p> : null}
+            <button
+              type="button"
+              className="ytst-btn ytst-btn--success ytst-btn--block"
+              disabled={busy}
+              onClick={() => void downloadModel()}
+            >
               下载浏览器翻译模型
             </button>
           </div>
         ) : null}
 
-        <div className="btn-row">
-          <button type="button" onClick={() => chrome.runtime.openOptionsPage()}>
+        <div className="ytst-btn-row">
+          <button
+            type="button"
+            className="ytst-btn ytst-btn--primary"
+            onClick={() => chrome.runtime.openOptionsPage()}
+          >
             {channel === 'advanced' ? '高级 API / 术语表' : '打开设置'}
           </button>
           <button
             type="button"
+            className="ytst-btn ytst-btn--secondary"
             onClick={() =>
               void chrome.runtime.sendMessage({ type: 'EXPORT_CAPTIONS' })
             }

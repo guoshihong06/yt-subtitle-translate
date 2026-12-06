@@ -114,6 +114,8 @@ export class ContentController {
   private domFallbackObserver: MutationObserver | null = null;
   private resizeObserver: ResizeObserver | null = null;
   private adTimer = 0;
+  private playheadTimer = 0;
+  private wasShowingAd = false;
   private initToken = 0;
   private video: HTMLVideoElement | null = null;
   private meta = {
@@ -261,6 +263,11 @@ export class ContentController {
         sendResponse({ ok: true });
         return;
       }
+      case 'SETTINGS_UPDATED':
+      case 'RETRY_TRANSLATE':
+        await this.onSettingsChanged();
+        sendResponse({ ok: true });
+        return;
       default:
         sendResponse({ ok: false });
     }
@@ -323,6 +330,7 @@ export class ContentController {
   }
 
   private resetSession(): void {
+    this.stopPlayheadTicker();
     this.scheduler?.stop();
     this.scheduler = null;
     this.rawPayload = null;
@@ -350,6 +358,7 @@ export class ContentController {
       this.overlay.setVideo(video);
       this.overlay.applySettings(this.settings);
       this.overlay.start();
+      this.startPlayheadTicker();
       this.nativeCaptionObserver?.disconnect();
       this.nativeCaptionObserver = hideNativeCaptions();
       this.resizeObserver?.disconnect();
@@ -385,14 +394,12 @@ export class ContentController {
   private watchAds(): void {
     if (this.adTimer) window.clearInterval(this.adTimer);
     this.adTimer = window.setInterval(() => {
-      const ad =
-        Boolean(document.querySelector('.ad-showing, .ytp-ad-player-overlay')) ||
-        Boolean(
-          document
-            .querySelector('.ytp-ad-text, .video-ads')
-            ?.checkVisibility?.(),
-        );
+      const ad = this.isAdPlaying();
       this.overlay.setHiddenForAd(ad);
+      if (this.wasShowingAd && !ad) {
+        void this.onAdEnded();
+      }
+      this.wasShowingAd = ad;
     }, 500);
   }
 
@@ -424,6 +431,13 @@ export class ContentController {
     }
   }
 
+  private isAdPlaying(): boolean {
+    const player = document.querySelector(
+      '#movie_player, .html5-video-player',
+    );
+    return Boolean(player?.classList.contains('ad-showing'));
+  }
+
   private async onTimedtextCapture(payload: {
     url: string;
     body: string;
@@ -431,8 +445,26 @@ export class ContentController {
     if (!payload?.body) return;
     // Ignore auto-translated tracks
     if (/[?&]tlang=/.test(payload.url)) return;
+    // Pre-roll / mid-roll ads have their own short timedtext; ingesting them
+    // replaces the real lecture captions and leaves the overlay stuck.
+    if (this.isAdPlaying()) return;
     await this.ingestPayload(payload.body, 'intercept', payload.url);
     void this.bridge.command('HIDE_CAPTIONS');
+  }
+
+  private async onAdEnded(): Promise<void> {
+    const duration = this.video?.duration ?? 0;
+    const incomplete = this.sentences.length < 10 && duration > 60;
+    if (!incomplete && this.sentences.length > 0) return;
+    this.rawPayload = null;
+    const track = this.tracks.find((t) => trackKey(t) === this.selectedTrackKey);
+    await this.bridge.command('ENABLE_CAPTIONS', {
+      languageCode: track?.languageCode,
+      kind: track?.kind,
+    });
+    await sleep(1200);
+    if (!this.rawPayload) await this.tryRecentCaptures();
+    if (!this.rawPayload && track) await this.tryPlayerUrlFetch(track);
   }
 
   private async tryRecentCaptures(): Promise<void> {
@@ -561,6 +593,8 @@ export class ContentController {
     this.setStatus('reading_captions');
     const { sentences } = preprocessCaptions(cues);
     this.sentences = sentences;
+    this.scheduler?.stop();
+    this.scheduler = null;
     this.rebuildDisplay();
     this.panel.setData(sentences, new Map());
 
@@ -708,6 +742,24 @@ export class ContentController {
     this.video?.addEventListener('seeked', () => {
       this.scheduler?.setPlayhead(this.video?.currentTime ?? 0);
     });
+    this.startPlayheadTicker();
+  }
+
+  /** Keep translate queue aligned to the live playhead (not only on seek). */
+  private startPlayheadTicker(): void {
+    this.stopPlayheadTicker();
+    this.playheadTimer = window.setInterval(() => {
+      if (!this.scheduler || !this.video) return;
+      if (this.video.paused) return;
+      this.scheduler.setPlayhead(this.video.currentTime);
+    }, 500);
+  }
+
+  private stopPlayheadTicker(): void {
+    if (this.playheadTimer) {
+      window.clearInterval(this.playheadTimer);
+      this.playheadTimer = 0;
+    }
   }
 
   private async onTranslateProgress(map: Map<number, string>): Promise<void> {

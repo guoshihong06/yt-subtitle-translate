@@ -12,7 +12,6 @@ import {
 import {
   EXTENSION_NAME,
   EXTENSION_VERSION,
-  PHASE_LABEL,
   YOUTUBE_URL_PATTERNS,
 } from '@/shared/constants';
 import { createPong, isRuntimeMessage } from '@/shared/messages';
@@ -22,7 +21,7 @@ import type {
 } from '@/shared/types';
 
 console.info(
-  `[${EXTENSION_NAME}] service worker ${EXTENSION_VERSION} (${PHASE_LABEL})`,
+  `[${EXTENSION_NAME}] service worker ${EXTENSION_VERSION}`,
 );
 
 const OFFSCREEN_PATH = 'src/offscreen/index.html';
@@ -138,11 +137,19 @@ async function handleMessage(
     }
     case 'ENSURE_TRANSLATOR_MODEL': {
       await setupOffscreenDocument();
-      return chrome.runtime.sendMessage({
+      const res = await chrome.runtime.sendMessage({
         type: 'ENSURE_TRANSLATOR_MODEL',
         target: 'offscreen',
         payload: (message as { payload?: unknown }).payload,
       });
+      if (res?.ok) {
+        await broadcastToYoutubeTabs({ type: 'RETRY_TRANSLATE' });
+      }
+      return res;
+    }
+    case 'RETRY_TRANSLATE': {
+      await broadcastToYoutubeTabs({ type: 'RETRY_TRANSLATE' });
+      return { ok: true };
     }
     case 'CLEAR_CACHE': {
       await clearCache().catch(() => undefined);

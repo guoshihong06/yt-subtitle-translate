@@ -18,6 +18,12 @@ const translator = new ChromeBuiltinTranslator(() => ({
 }));
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  // Only handle messages explicitly targeted at this document.
+  // Otherwise we race the service worker and break GET_STATE / GET_SETTINGS /
+  // SET_SETTINGS (popup shows "unhandled offscreen message", sliders appear dead).
+  if (!message || (message as { target?: string }).target !== 'offscreen') {
+    return false;
+  }
   void handle(message).then(sendResponse).catch((err: unknown) => {
     sendResponse({
       ok: false,
@@ -33,10 +39,6 @@ async function handle(message: {
   payload?: Record<string, unknown>;
   requestId?: string;
 }): Promise<unknown> {
-  if (message.target && message.target !== 'offscreen') {
-    return undefined;
-  }
-
   switch (message.type) {
     case 'OFFSCREEN_PING':
       return {

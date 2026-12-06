@@ -2,10 +2,7 @@
 export const EXTENSION_NAME = 'YouTube 字幕翻译';
 
 /** Semver (keep in sync with package.json / manifest) */
-export const EXTENSION_VERSION = '0.7.2';
-
-/** Product maturity label for UI */
-export const PHASE_LABEL = '成品';
+export const EXTENSION_VERSION = '0.7.7';
 
 /** postMessage channel marker between MAIN-world inject and content script */
 /** Chrome match patterns for YouTube pages (tabs.query + content_scripts) */
@@ -56,6 +53,11 @@ export const DEFAULTS = {
   translateTimeoutMs: 45_000,
   translateMaxRetries: 2,
   prefetchLeadSec: 60,
+  /**
+   * Show translated cues this many seconds before cue.start so Chinese
+   * appears with (or slightly ahead of) speech instead of after it.
+   */
+  displayLeadSec: 0.3,
   overlayMaxWidthRatio: 0.7,
 } as const;
 

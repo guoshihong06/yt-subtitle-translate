@@ -134,7 +134,7 @@ export class SubtitleOverlay {
 
   private renderAt(time: number, force = false): void {
     if (!this.primaryEl || !this.secondaryEl || this.hiddenForAd) return;
-    const idx = findCueIndexAt(this.cues, time);
+    const idx = findCueIndexAt(this.cues, time, DEFAULTS.displayLeadSec);
     if (!force && idx === this.lastIndex) return;
     this.lastIndex = idx;
     if (idx < 0) {
