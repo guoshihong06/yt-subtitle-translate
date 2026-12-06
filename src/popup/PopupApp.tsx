@@ -15,8 +15,17 @@ import { trackKey } from '@/core/captions';
 import {
   PAGE_BILINGUAL_PENDING_KEY,
   friendlyDownloadError,
+  originPermissionPattern,
   shouldClearDownloadUi,
 } from '@/core/page';
+import {
+  classifyPopupTab,
+  enablePageBilingualMessage,
+  otherTabStatusView,
+  pageBilingualStatusView,
+  sanitizePageHint,
+  shouldShowGrantAllSitesButton,
+} from './popupView';
 
 const emptySettings: ExtensionSettings = {
   enabled: true,
@@ -43,6 +52,16 @@ export function PopupApp() {
   const [detectError, setDetectError] = useState('');
   const [pageMsg, setPageMsg] = useState('');
   const [pageNeedModel, setPageNeedModel] = useState(false);
+  const [activeTabUrl, setActiveTabUrl] = useState('');
+  const [pageLive, setPageLive] = useState({
+    translatedCount: 0,
+    failedCount: 0,
+    modelBlocked: false,
+  });
+  const [hostAccess, setHostAccess] = useState({
+    hasAllHttpHosts: false,
+    currentOriginGranted: false,
+  });
 
   const refreshSettings = useCallback(async () => {
     const s = await chrome.runtime.sendMessage({ type: 'GET_SETTINGS' });
@@ -64,15 +83,62 @@ export function PopupApp() {
     }
   }, []);
 
+  const refreshActiveContext = useCallback(async () => {
+    const [tab] = await chrome.tabs.query({
+      active: true,
+      currentWindow: true,
+    });
+    const url = tab?.url ?? '';
+    setActiveTabUrl(url);
+    const origin = originPermissionPattern(url);
+    try {
+      const [allHttps, allHttp, current] = await Promise.all([
+        chrome.permissions.contains({ origins: ['https://*/*'] }),
+        chrome.permissions.contains({ origins: ['http://*/*'] }),
+        origin
+          ? chrome.permissions.contains({ origins: [origin] })
+          : Promise.resolve(false),
+      ]);
+      setHostAccess({
+        hasAllHttpHosts: Boolean(allHttps && allHttp),
+        currentOriginGranted: Boolean(current || allHttps || allHttp),
+      });
+    } catch {
+      /* ignore */
+    }
+    if (tab?.id == null || classifyPopupTab(url) !== 'webpage') {
+      setPageLive({ translatedCount: 0, failedCount: 0, modelBlocked: false });
+      return;
+    }
+    try {
+      const st = (await chrome.tabs.sendMessage(tab.id, {
+        type: 'GET_PAGE_BILINGUAL_STATE',
+      })) as {
+        translatedCount?: number;
+        failedCount?: number;
+        modelBlocked?: boolean;
+      } | undefined;
+      setPageLive({
+        translatedCount: st?.translatedCount ?? 0,
+        failedCount: st?.failedCount ?? 0,
+        modelBlocked: Boolean(st?.modelBlocked),
+      });
+    } catch {
+      setPageLive({ translatedCount: 0, failedCount: 0, modelBlocked: false });
+    }
+  }, []);
+
   useEffect(() => {
     void (async () => {
       await refreshSettings();
       await refreshState();
+      await refreshActiveContext();
       await finishPendingPageEnable();
       await refreshPageModelNeed();
     })();
     const id = window.setInterval(() => {
       void refreshState();
+      void refreshActiveContext();
       void refreshPageModelNeed();
     }, 2000);
     const onMsg = (msg: {
@@ -257,18 +323,16 @@ export function PopupApp() {
     }
   }
 
-  const statusText = state
-    ? state.statusDetail || STATUS_LABELS[state.status] || state.status
-    : detectError || '未检测到 YouTube 标签页，请先打开一个 YouTube 视频页面，再点击插件图标';
+  const tabKind = classifyPopupTab(activeTabUrl);
 
 
-  async function refreshPageModelNeed() {
+  async function refreshPageModelNeed(): Promise<boolean> {
     const s = await chrome.runtime.sendMessage({ type: 'GET_SETTINGS' });
     const enabled = Boolean(s?.settings?.pageBilingualEnabled);
     const channel = s?.settings?.translateChannel ?? 'basic';
     if (!enabled || channel !== 'basic') {
       setPageNeedModel(false);
-      return;
+      return false;
     }
 
     let availability: string | undefined;
@@ -324,14 +388,16 @@ export function PopupApp() {
         }
         return prev;
       });
-      return;
+      return false;
     }
 
-    setPageNeedModel(
-      Boolean(stored.page_bilingual_need_model) ||
+    const need = Boolean(
+      stored.page_bilingual_need_model ||
         availability === 'downloadable' ||
         availability === 'downloading',
     );
+    setPageNeedModel(need);
+    return need;
   }
 
   async function finishPendingPageEnable() {
@@ -419,8 +485,9 @@ export function PopupApp() {
         payload: { tabId: tab.id },
       });
     }
-    await refreshPageModelNeed();
-    setPageMsg('已启用：当前网站将在原文下方显示译文（若提示需下载模型，请点下方下载）');
+    await refreshActiveContext();
+    const needModel = await refreshPageModelNeed();
+    setPageMsg(enablePageBilingualMessage(needModel));
   }
 
   async function grantAllHttpsForPage() {
@@ -448,6 +515,7 @@ export function PopupApp() {
           payload: { tabId: tab.id },
         });
       }
+      await refreshActiveContext();
       await refreshPageModelNeed();
     } catch (err) {
       setPageMsg(err instanceof Error ? err.message : '权限请求失败');
@@ -455,24 +523,46 @@ export function PopupApp() {
   }
 
   const channel: TranslateChannel = settings.translateChannel ?? 'basic';
-  const showDownload =
-    channel === 'basic' &&
+  const youtubeNeedModel =
+    tabKind === 'youtube' &&
     (state?.status === 'need_model_download' ||
       state?.status === 'downloading_model' ||
-      state?.status === 'translator_unavailable' ||
-      pageNeedModel ||
-      (Boolean(settings.pageBilingualEnabled) && pageNeedModel) ||
-      downloadMsg.length > 0);
+      state?.status === 'translator_unavailable');
+  const showDownload =
+    channel === 'basic' &&
+    (youtubeNeedModel || pageNeedModel);
 
-  const statusTone =
-    !state ||
-    state.status === 'need_model_download' ||
-    state.status === 'translator_unavailable' ||
-    state.status === 'translate_failed' ||
-    state.status === 'missing_api_key' ||
-    detectError
+  const pageStatus =
+    tabKind === 'webpage'
+      ? pageBilingualStatusView({
+          enabled: Boolean(settings.pageBilingualEnabled),
+          needModel: showDownload,
+          modelBlocked: pageLive.modelBlocked,
+          translatedCount: pageLive.translatedCount,
+          failedCount: pageLive.failedCount,
+        })
+      : tabKind === 'other'
+        ? otherTabStatusView()
+        : null;
+  const statusText = pageStatus
+    ? pageStatus.text
+    : state
+      ? state.statusDetail || STATUS_LABELS[state.status] || state.status
+      : detectError ||
+        '未检测到 YouTube 标签页，请先打开一个 YouTube 视频页面，再点击插件图标';
+  const statusTone = pageStatus
+    ? pageStatus.tone
+    : !state ||
+        state.status === 'need_model_download' ||
+        state.status === 'translator_unavailable' ||
+        state.status === 'translate_failed' ||
+        state.status === 'missing_api_key' ||
+        detectError
       ? 'warn'
       : 'ok';
+  const statusMeta = pageStatus?.meta;
+  const visiblePageHint = sanitizePageHint(pageMsg, showDownload);
+  const showGrantAll = shouldShowGrantAllSitesButton(hostAccess);
 
   const translated = state?.translatedCount ?? 0;
   const total = state?.sentenceCount ?? 0;
@@ -651,18 +741,21 @@ export function PopupApp() {
               <span className="ytst-switch__track" />
             </span>
           </label>
-          <button
-            type="button"
-            className="ytst-btn ytst-btn--secondary ytst-btn--block"
-            onClick={() => void grantAllHttpsForPage()}
-          >
-            授权全部网站并开启
-          </button>
-          {pageMsg ? <p className="ytst-hint">{pageMsg}</p> : null}
+          {showGrantAll ? (
+            <button
+              type="button"
+              className="ytst-btn ytst-btn--secondary ytst-btn--block"
+              onClick={() => void grantAllHttpsForPage()}
+            >
+              授权全部网站并开启
+            </button>
+          ) : null}
+          {visiblePageHint ? <p className="ytst-hint">{visiblePageHint}</p> : null}
         </div>
       </section>
 
-<section className="ytst-section">
+{tabKind === 'youtube' ? (
+      <section className="ytst-section">
         <div className="ytst-section-head">
           <h2 className="ytst-section-title">源字幕轨道</h2>
         </div>
@@ -690,6 +783,7 @@ export function PopupApp() {
           </select>
         </label>
       </section>
+      ) : null}
 
       <section className="ytst-section">
         <div
@@ -699,7 +793,7 @@ export function PopupApp() {
         >
           <span className="ytst-status__label">状态</span>
           <p className="ytst-status__text">{statusText}</p>
-          {state?.videoId ? (
+          {tabKind === 'youtube' && state?.videoId ? (
             <p className="ytst-status__meta">
               {state.translateChannel ?? channel} · {state.videoId} ·{' '}
               {state.acquisition ?? '—'}
@@ -708,8 +802,10 @@ export function PopupApp() {
                 : ''}
               {state.cacheHit ? ' · 缓存命中' : ''}
             </p>
+          ) : statusMeta ? (
+            <p className="ytst-status__meta">{statusMeta}</p>
           ) : null}
-          {progressPct != null && state?.status === 'translating' ? (
+          {tabKind === 'youtube' && progressPct != null && state?.status === 'translating' ? (
             <div className="ytst-progress" aria-hidden="true">
               <div className="ytst-progress__bar">
                 <div
