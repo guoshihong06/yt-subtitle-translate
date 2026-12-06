@@ -4,6 +4,7 @@ import {
   extractOwnText,
   isTranslatableText,
   shouldSkipElement,
+  type ElementStub,
   type SkipCheckOptions,
 } from './skipRules';
 
@@ -17,17 +18,19 @@ export interface SegmentScanOptions extends SkipCheckOptions {
   targetLang: string;
   /** Max segments to return in one scan (performance). */
   limit?: number;
+  /** When true, already-marked hosts are still considered (for resume / retry). */
+  includeExistingHosts?: boolean;
 }
 
 /**
  * Decide if a block element's own text is a bilingual segment candidate.
- * Separated from DOM walking so tests cover rules without jsdom.
  */
 export function evaluateBlockText(
   text: string,
   targetLang: string,
+  tagName?: string,
 ): { ok: true; text: string } | { ok: false; reason: string } {
-  if (!isTranslatableText(text)) {
+  if (!isTranslatableText(text, tagName)) {
     return { ok: false, reason: 'too_short_or_empty' };
   }
   if (looksLikeTargetLanguage(text, targetLang)) {
@@ -43,25 +46,21 @@ export function isAlreadySegmentHost(el: {
   return Boolean(el.hasAttribute?.(PAGE_SEG_ATTR));
 }
 
-/**
- * Build child-text descriptors from a flat list (test helper / DOM adapter input).
- */
 export function textFromChildDescriptors(
   children: Array<{ isTranslation: boolean; text: string }>,
 ): string {
   return extractOwnText(children);
 }
 
-/** Selector string for querySelectorAll in the content script. */
 export function pageBlockSelector(): string {
   return PAGE_BLOCK_SELECTOR;
 }
 
 export function shouldConsiderElement(
-  el: Parameters<typeof shouldSkipElement>[0],
-  opts: SkipCheckOptions = {},
+  el: ElementStub,
+  opts: SkipCheckOptions & { includeExistingHosts?: boolean } = {},
 ): boolean {
-  if (isAlreadySegmentHost(el as { hasAttribute?: (n: string) => boolean })) {
+  if (!opts.includeExistingHosts && isAlreadySegmentHost(el)) {
     return false;
   }
   return !shouldSkipElement(el, opts);

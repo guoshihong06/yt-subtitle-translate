@@ -8,6 +8,7 @@ import {
   PAGE_TRANSLATION_ATTR,
   PAGE_TRANSLATION_CLASS,
   evaluateBlockText,
+  isModelDownloadError,
   pageBlockSelector,
   shouldConsiderElement,
   shouldDisablePageBilingualOnUrl,
@@ -19,7 +20,6 @@ import type { ExtensionSettings } from '@/shared/types';
 import { TranslateError, type TranslateItem } from '@/core/translate/types';
 import pageCss from './pageBilingual.css?inline';
 
-/** Minimal Translator surface — defined in translate/types; re-export path via Background RPC. */
 class BackgroundTranslator {
   constructor(
     private readonly getConfig: () => {
@@ -48,7 +48,10 @@ class BackgroundTranslator {
         items: req.items,
         sourceLang: req.sourceLang,
         targetLang: req.targetLang || cfg.targetLang,
-        glossary: cfg.channel === 'advanced' ? (req.glossary ?? cfg.glossary) : undefined,
+        glossary:
+          cfg.channel === 'advanced'
+            ? (req.glossary ?? cfg.glossary)
+            : undefined,
         apiBaseUrl: cfg.apiBaseUrl,
         apiModel: cfg.apiModel,
         apiKey: cfg.apiKey,
@@ -78,10 +81,13 @@ export class PageBilingualController {
   private hosts = new Map<number, HostRecord>();
   private inFlight = new Set<number>();
   private translated = new Map<number, string>();
+  /** Hosts that failed and should be retried when the model is ready. */
+  private failed = new Map<number, string>();
   private observer: MutationObserver | null = null;
   private debounceTimer = 0;
   private scanning = false;
   private stopped = false;
+  private modelBlocked = false;
   private translator = new BackgroundTranslator(() => ({
     channel: this.settings?.translateChannel ?? 'basic',
     apiBaseUrl: this.settings?.apiBaseUrl ?? '',
@@ -106,13 +112,38 @@ export class PageBilingualController {
     chrome.runtime.onMessage.addListener((msg, _s, sendResponse) => {
       if (!msg || typeof msg !== 'object') return;
       const type = (msg as { type?: string }).type;
-      if (type === 'SETTINGS_UPDATED' || type === 'PAGE_BILINGUAL_REFRESH') {
-        void loadSettings().then((s) => this.applySettings(s));
+      if (
+        type === 'SETTINGS_UPDATED' ||
+        type === 'PAGE_BILINGUAL_REFRESH' ||
+        type === 'RETRY_TRANSLATE'
+      ) {
+        void loadSettings().then(async (s) => {
+          await this.applySettings(s);
+          if (type === 'RETRY_TRANSLATE' || type === 'PAGE_BILINGUAL_REFRESH') {
+            this.modelBlocked = false;
+            await this.retryFailedHosts();
+          }
+        });
         sendResponse?.({ ok: true });
         return true;
       }
       if (type === 'PING') {
-        sendResponse?.({ ok: true, pageBilingual: true });
+        sendResponse?.({
+          ok: true,
+          pageBilingual: true,
+          modelBlocked: this.modelBlocked,
+          failedCount: this.failed.size,
+        });
+        return true;
+      }
+      if (type === 'GET_PAGE_BILINGUAL_STATE') {
+        sendResponse?.({
+          ok: true,
+          enabled: this.enabled,
+          modelBlocked: this.modelBlocked,
+          failedCount: this.failed.size,
+          translatedCount: this.translated.size,
+        });
         return true;
       }
       return undefined;
@@ -132,6 +163,7 @@ export class PageBilingualController {
       this.enabled = false;
       this.stopObserver();
       this.clearTranslations();
+      this.modelBlocked = false;
       console.info(`[${EXTENSION_NAME}] page bilingual off`);
     } else if (want && this.enabled) {
       void this.scanAndTranslate();
@@ -177,6 +209,7 @@ export class PageBilingualController {
     this.hosts.clear();
     this.inFlight.clear();
     this.translated.clear();
+    this.failed.clear();
   }
 
   private ownText(el: HTMLElement): string {
@@ -199,6 +232,23 @@ export class PageBilingualController {
     return normalizeSegmentText(parts.join(' '));
   }
 
+  private async retryFailedHosts(): Promise<void> {
+    if (!this.enabled) return;
+    const batch = [...this.failed.keys()]
+      .map((id) => this.hosts.get(id))
+      .filter((r): r is HostRecord => Boolean(r));
+    for (const r of batch) {
+      this.failed.delete(r.id);
+      r.node.setAttribute('data-status', 'pending');
+      r.node.textContent = '翻译中…';
+    }
+    for (let i = 0; i < batch.length; i += PAGE_TRANSLATE_BATCH_SIZE) {
+      await this.translateBatch(batch.slice(i, i + PAGE_TRANSLATE_BATCH_SIZE));
+    }
+    // Also pick up any not-yet-attempted segments
+    void this.scanAndTranslate();
+  }
+
   private async scanAndTranslate(): Promise<void> {
     if (!this.enabled || this.stopped || this.scanning) return;
     if (shouldDisablePageBilingualOnUrl(location.href)) return;
@@ -208,36 +258,39 @@ export class PageBilingualController {
       const nodes = document.querySelectorAll(pageBlockSelector());
       for (const node of nodes) {
         const el = node as HTMLElement;
-        if (!shouldConsiderElement(el, { excludeYoutubePlayer: true })) {
+        if (!shouldConsiderElement(el, { excludeYoutubePlayer: true, includeExistingHosts: true })) {
           continue;
         }
-        // Skip blocks that nest other block candidates (prefer leaf paragraphs).
-        if (el.querySelector(pageBlockSelector())) {
-          // Still allow li/heading that wrap inline-only content; if nested blocks exist, skip.
-          const nested = el.querySelector(pageBlockSelector());
-          if (nested && nested !== el) continue;
-        }
+        const nested = el.querySelector(pageBlockSelector());
+        if (nested && nested !== el) continue;
+
         const text = this.ownText(el);
         const evaluated = evaluateBlockText(
           text,
           this.settings?.targetLang ?? 'zh-CN',
+          el.tagName,
         );
         if (!evaluated.ok) continue;
 
-        let id: number;
-        if (el.hasAttribute(PAGE_SEG_ATTR)) {
-          id = Number(el.getAttribute(PAGE_SEG_ID_ATTR) || 0);
-          if (!id || this.translated.has(id) || this.inFlight.has(id)) continue;
-          // Text changed after prior mark — reassign
+        let id = Number(el.getAttribute(PAGE_SEG_ID_ATTR) || 0);
+        if (id > 0) {
+          if (this.translated.has(id) || this.inFlight.has(id)) continue;
+          if (this.failed.has(id) && this.modelBlocked) continue;
           const prev = this.hosts.get(id);
-          if (prev && prev.text === evaluated.text) continue;
+          if (
+            prev &&
+            prev.text === evaluated.text &&
+            !this.failed.has(id)
+          ) {
+            continue;
+          }
+        } else {
+          id = this.nextId++;
+          el.setAttribute(PAGE_SEG_ATTR, '1');
+          el.setAttribute(PAGE_SEG_ID_ATTR, String(id));
+          el.classList.add(PAGE_HOST_CLASS);
         }
-        id = this.nextId++;
-        el.setAttribute(PAGE_SEG_ATTR, '1');
-        el.setAttribute(PAGE_SEG_ID_ATTR, String(id));
-        el.classList.add(PAGE_HOST_CLASS);
 
-        // Use <span display:block> so we stay valid inside <p>/<li>/<h*>/<td>.
         let translationEl = el.querySelector(
           `:scope > .${PAGE_TRANSLATION_CLASS}`,
         ) as HTMLElement | null;
@@ -250,7 +303,12 @@ export class PageBilingualController {
             'lang',
             this.settings?.targetLang ?? 'zh-CN',
           );
-          translationEl.textContent = '翻译中…';
+          translationEl.textContent = this.modelBlocked
+            ? '需要先下载浏览器翻译模型'
+            : '翻译中…';
+          if (this.modelBlocked) {
+            translationEl.setAttribute('data-status', 'need_download');
+          }
           el.appendChild(translationEl);
         }
 
@@ -261,6 +319,10 @@ export class PageBilingualController {
           node: translationEl,
         };
         this.hosts.set(id, rec);
+        if (this.modelBlocked) {
+          this.failed.set(id, 'need_download');
+          continue;
+        }
         pending.push(rec);
         if (pending.length >= PAGE_TRANSLATE_BATCH_SIZE * 4) break;
       }
@@ -271,6 +333,7 @@ export class PageBilingualController {
       for (let i = 0; i < toTranslate.length; i += PAGE_TRANSLATE_BATCH_SIZE) {
         const batch = toTranslate.slice(i, i + PAGE_TRANSLATE_BATCH_SIZE);
         await this.translateBatch(batch);
+        if (this.modelBlocked) break;
       }
     } finally {
       this.scanning = false;
@@ -284,6 +347,8 @@ export class PageBilingualController {
       const items = batch.map((r) => ({ id: r.id, text: r.text }));
       const results = await this.translator.translate({
         items,
+        // Page text is usually English; Chrome pair en→zh is the common case.
+        sourceLang: 'en',
         targetLang: this.settings?.targetLang ?? 'zh-CN',
         glossary: this.settings?.glossary,
       });
@@ -293,18 +358,34 @@ export class PageBilingualController {
         if (!text) {
           r.node.setAttribute('data-status', 'error');
           r.node.textContent = '翻译失败';
+          this.failed.set(r.id, 'empty');
           continue;
         }
         this.translated.set(r.id, text);
+        this.failed.delete(r.id);
         r.node.setAttribute('data-status', 'done');
         r.node.textContent = text;
       }
     } catch (err) {
+      const code = err instanceof TranslateError ? err.code : 'other';
       const msg =
         err instanceof TranslateError ? err.message : '翻译失败';
+      const needModel = isModelDownloadError(code, msg);
+      if (needModel) {
+        this.modelBlocked = true;
+        void chrome.storage.local
+          .set({ page_bilingual_need_model: true })
+          .catch(() => undefined);
+      }
       for (const r of batch) {
-        r.node.setAttribute('data-status', 'error');
-        r.node.textContent = msg.slice(0, 80);
+        this.failed.set(r.id, code);
+        r.node.setAttribute(
+          'data-status',
+          needModel ? 'need_download' : 'error',
+        );
+        r.node.textContent = needModel
+          ? '需要先下载浏览器翻译模型'
+          : msg.slice(0, 80);
       }
     } finally {
       for (const r of batch) this.inFlight.delete(r.id);

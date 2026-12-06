@@ -37,6 +37,22 @@ chrome.runtime.onStartup.addListener(() => {
   void injectIntoOpenYoutubeTabs();
 });
 
+chrome.permissions.onAdded.addListener((perms) => {
+  void (async () => {
+    const origins = perms.origins ?? [];
+    if (origins.length === 0) return;
+    const pending = await chrome.storage.local.get([
+      'page_bilingual_pending_v1',
+    ]);
+    const flag = pending.page_bilingual_pending_v1;
+    if (!flag) return;
+    await saveSettings({ pageBilingualEnabled: true });
+    await chrome.storage.local.remove('page_bilingual_pending_v1');
+    await injectPageBilingualIntoOpenTabs();
+    await broadcastToPageTabs({ type: 'SETTINGS_UPDATED' });
+  })();
+});
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   // Offscreen-targeted messages must be handled only by the offscreen page
   if (
@@ -147,12 +163,20 @@ async function handleMessage(
         payload: (message as { payload?: unknown }).payload,
       });
       if (res?.ok) {
+        await chrome.storage.local
+          .remove('page_bilingual_need_model')
+          .catch(() => undefined);
         await broadcastToYoutubeTabs({ type: 'RETRY_TRANSLATE' });
+        await broadcastToPageTabs({ type: 'RETRY_TRANSLATE' });
       }
       return res;
     }
     case 'RETRY_TRANSLATE': {
+      await chrome.storage.local
+        .remove('page_bilingual_need_model')
+        .catch(() => undefined);
       await broadcastToYoutubeTabs({ type: 'RETRY_TRANSLATE' });
+      await broadcastToPageTabs({ type: 'RETRY_TRANSLATE' });
       return { ok: true };
     }
     case 'CLEAR_CACHE': {

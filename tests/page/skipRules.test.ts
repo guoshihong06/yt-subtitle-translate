@@ -3,17 +3,23 @@ import {
   evaluateBlockText,
   isSkippedTag,
   isTranslatableText,
+  minCharsForTag,
+  pageTranslationFontSizeCss,
   shouldConsiderElement,
   shouldSkipElement,
   textFromChildDescriptors,
 } from '@/core/page';
 
 describe('skipRules / segments', () => {
-  it('skips hard tags', () => {
+  it('skips hard tags including table cells', () => {
     expect(isSkippedTag('CODE')).toBe(true);
     expect(isSkippedTag('PRE')).toBe(true);
     expect(isSkippedTag('TEXTAREA')).toBe(true);
+    expect(isSkippedTag('TD')).toBe(true);
+    expect(isSkippedTag('TH')).toBe(true);
+    expect(isSkippedTag('TABLE')).toBe(true);
     expect(isSkippedTag('P')).toBe(false);
+    expect(isSkippedTag('LI')).toBe(false);
   });
 
   it('skips contenteditable and closest chrome', () => {
@@ -39,6 +45,32 @@ describe('skipRules / segments', () => {
     ).toBe(false);
   });
 
+  it('skips breadcrumbs / toc / wikipedia chrome via closest', () => {
+    expect(
+      shouldSkipElement({
+        tagName: 'LI',
+        closest: (sel: string) =>
+          sel.includes('[role="breadcrumb"]') || sel.includes('breadcrumb')
+            ? {}
+            : null,
+      }),
+    ).toBe(true);
+
+    expect(
+      shouldSkipElement({
+        tagName: 'LI',
+        closest: (sel: string) => (sel.includes('#toc') ? {} : null),
+      }),
+    ).toBe(true);
+
+    expect(
+      shouldSkipElement({
+        tagName: 'P',
+        closest: (sel: string) => (sel.includes('.infobox') ? {} : null),
+      }),
+    ).toBe(true);
+  });
+
   it('excludes YouTube player regions when enabled', () => {
     expect(
       shouldSkipElement(
@@ -52,10 +84,18 @@ describe('skipRules / segments', () => {
     ).toBe(true);
   });
 
-  it('validates translatable text length', () => {
+  it('validates translatable text length with higher bar for li', () => {
     expect(isTranslatableText('hi')).toBe(false);
     expect(isTranslatableText('Hello world from England')).toBe(true);
     expect(isTranslatableText('!!!!!!!')).toBe(false);
+    expect(minCharsForTag('LI')).toBeGreaterThan(minCharsForTag('P'));
+    expect(isTranslatableText('Short nav item', 'LI')).toBe(false);
+    expect(
+      isTranslatableText(
+        'A longer list item that looks like real article prose content',
+        'LI',
+      ),
+    ).toBe(true);
   });
 
   it('evaluateBlockText skips Chinese-heavy text for zh-CN', () => {
@@ -93,10 +133,23 @@ describe('skipRules / segments', () => {
     ).toBe(false);
     expect(
       shouldConsiderElement({
+        tagName: 'TD',
+        closest: () => null,
+      }),
+    ).toBe(false);
+    expect(
+      shouldConsiderElement({
         tagName: 'P',
         hasAttribute: () => false,
         closest: () => null,
       }),
     ).toBe(true);
+  });
+
+  it('uses rem for translation font size (not em under headings)', () => {
+    expect(pageTranslationFontSizeCss()).toBe('0.9375rem');
+    expect(pageTranslationFontSizeCss(1)).toBe('1rem');
+    expect(pageTranslationFontSizeCss().endsWith('rem')).toBe(true);
+    expect(pageTranslationFontSizeCss().endsWith('em') && !pageTranslationFontSizeCss().endsWith('rem')).toBe(false);
   });
 });

@@ -12,6 +12,7 @@ import type {
   TranslateChannel,
 } from '@/shared/types';
 import { trackKey } from '@/core/captions';
+import { PAGE_BILINGUAL_PENDING_KEY } from '@/core/page';
 
 const emptySettings: ExtensionSettings = {
   enabled: true,
@@ -37,6 +38,7 @@ export function PopupApp() {
   const [downloadPct, setDownloadPct] = useState<number | null>(null);
   const [detectError, setDetectError] = useState('');
   const [pageMsg, setPageMsg] = useState('');
+  const [pageNeedModel, setPageNeedModel] = useState(false);
 
   const refreshSettings = useCallback(async () => {
     const s = await chrome.runtime.sendMessage({ type: 'GET_SETTINGS' });
@@ -59,9 +61,16 @@ export function PopupApp() {
   }, []);
 
   useEffect(() => {
-    void refreshSettings();
-    void refreshState();
-    const id = window.setInterval(() => void refreshState(), 2000);
+    void (async () => {
+      await refreshSettings();
+      await refreshState();
+      await finishPendingPageEnable();
+      await refreshPageModelNeed();
+    })();
+    const id = window.setInterval(() => {
+      void refreshState();
+      void refreshPageModelNeed();
+    }, 2000);
     const onMsg = (msg: {
       type?: string;
       payload?: { loaded?: number };
@@ -79,6 +88,7 @@ export function PopupApp() {
       clearInterval(id);
       chrome.runtime.onMessage.removeListener(onMsg);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- mount bootstrap
   }, [refreshSettings, refreshState]);
 
   async function patch(partial: Partial<ExtensionSettings>) {
@@ -101,7 +111,7 @@ export function PopupApp() {
         state?.tracks?.find((t) => trackKey(t) === state.selectedTrackKey)
           ?.languageCode ??
         state?.tracks?.[0]?.languageCode ??
-        'en';
+        'en'; // webpage bilingual also uses en→zh
       const targetLang = settings.targetLang || 'zh-CN';
 
       const T = (globalThis as unknown as { Translator?: {
@@ -138,6 +148,8 @@ export function PopupApp() {
         });
         translator.destroy?.();
         setDownloadMsg('模型已就绪。正在通知页面开始翻译…');
+        await chrome.storage.local.remove('page_bilingual_need_model');
+        setPageNeedModel(false);
       } else {
         const res = await chrome.runtime.sendMessage({
           type: 'ENSURE_TRANSLATOR_MODEL',
@@ -151,6 +163,8 @@ export function PopupApp() {
           return;
         }
         setDownloadMsg('模型已就绪（经 offscreen）。');
+        await chrome.storage.local.remove('page_bilingual_need_model');
+        setPageNeedModel(false);
       }
 
       // Nudge content script to retry hydrate (SET_SETTINGS is a no-op
@@ -174,9 +188,60 @@ export function PopupApp() {
     : detectError || '未检测到 YouTube 标签页，请先打开一个 YouTube 视频页面，再点击插件图标';
 
 
+  async function refreshPageModelNeed() {
+    const stored = await chrome.storage.local.get(['page_bilingual_need_model']);
+    if (stored.page_bilingual_need_model) {
+      setPageNeedModel(true);
+      return;
+    }
+    const s = await chrome.runtime.sendMessage({ type: 'GET_SETTINGS' });
+    const enabled = Boolean(s?.settings?.pageBilingualEnabled);
+    const channel = s?.settings?.translateChannel ?? 'basic';
+    if (!enabled || channel !== 'basic') {
+      setPageNeedModel(false);
+      return;
+    }
+    try {
+      const avail = await chrome.runtime.sendMessage({
+        type: 'GET_TRANSLATOR_AVAILABILITY',
+        payload: { sourceLang: 'en', targetLang: s?.settings?.targetLang ?? 'zh-CN' },
+      });
+      const a = avail?.availability as string | undefined;
+      setPageNeedModel(a === 'downloadable' || a === 'downloading');
+    } catch {
+      /* ignore */
+    }
+  }
+
+  async function finishPendingPageEnable() {
+    const data = await chrome.storage.local.get([PAGE_BILINGUAL_PENDING_KEY]);
+    const pending = data[PAGE_BILINGUAL_PENDING_KEY] as
+      | { origin?: string; tabId?: number }
+      | undefined;
+    if (!pending?.origin) return;
+    try {
+      const granted = await chrome.permissions.contains({
+        origins: [pending.origin],
+      });
+      if (granted) {
+        await patch({ pageBilingualEnabled: true });
+        if (pending.tabId != null) {
+          await chrome.runtime.sendMessage({
+            type: 'INJECT_PAGE_BILINGUAL',
+            payload: { tabId: pending.tabId },
+          });
+        }
+        setPageMsg('已根据你允许的网站权限启用网页双语');
+      }
+    } finally {
+      await chrome.storage.local.remove(PAGE_BILINGUAL_PENDING_KEY);
+    }
+  }
+
   async function setPageBilingual(on: boolean) {
     setPageMsg('');
     if (!on) {
+      await chrome.storage.local.remove(PAGE_BILINGUAL_PENDING_KEY);
       await patch({ pageBilingualEnabled: false });
       setPageMsg('已关闭网页双语对照');
       return;
@@ -200,37 +265,60 @@ export function PopupApp() {
       setPageMsg('YouTube 请用上方「字幕显示」；网页双语不在油管观看页启用，以免抢字幕');
       return;
     }
+
+    // Persist intent + optimistic enable BEFORE permissions.request.
+    // Chrome closes the popup when the permission dialog opens; without this
+    // the toggle appears to stay off until a second click.
+    await chrome.storage.local.set({
+      [PAGE_BILINGUAL_PENDING_KEY]: { origin, tabId: tab?.id ?? null },
+    });
+    await patch({ pageBilingualEnabled: true });
+
     try {
-      const granted = await chrome.permissions.request({ origins: [origin] });
+      const already = await chrome.permissions.contains({ origins: [origin] });
+      const granted =
+        already ||
+        (await chrome.permissions.request({ origins: [origin] }));
       if (!granted) {
+        await chrome.storage.local.remove(PAGE_BILINGUAL_PENDING_KEY);
+        await patch({ pageBilingualEnabled: false });
         setPageMsg('未获得网站访问权限，无法启用网页双语');
         return;
       }
     } catch (err) {
+      // Popup may already be gone; pending + onAdded / reopen will finish.
       setPageMsg(err instanceof Error ? err.message : '权限请求失败');
       return;
     }
-    await patch({ pageBilingualEnabled: true });
+
+    await chrome.storage.local.remove(PAGE_BILINGUAL_PENDING_KEY);
     if (tab?.id != null) {
       await chrome.runtime.sendMessage({
         type: 'INJECT_PAGE_BILINGUAL',
         payload: { tabId: tab.id },
       });
     }
-    setPageMsg('已启用：当前网站将在原文下方显示译文（刷新页面后也会生效）');
+    await refreshPageModelNeed();
+    setPageMsg('已启用：当前网站将在原文下方显示译文（若提示需下载模型，请点下方下载）');
   }
 
   async function grantAllHttpsForPage() {
     setPageMsg('');
+    await chrome.storage.local.set({
+      [PAGE_BILINGUAL_PENDING_KEY]: { origin: 'https://*/*', tabId: null },
+    });
+    await patch({ pageBilingualEnabled: true });
     try {
       const granted = await chrome.permissions.request({
         origins: ['https://*/*', 'http://*/*'],
       });
       if (!granted) {
+        await chrome.storage.local.remove(PAGE_BILINGUAL_PENDING_KEY);
+        await patch({ pageBilingualEnabled: false });
         setPageMsg('未授予全部网站权限');
         return;
       }
-      await patch({ pageBilingualEnabled: true });
+      await chrome.storage.local.remove(PAGE_BILINGUAL_PENDING_KEY);
       setPageMsg('已授权常见网站，并开启网页双语（新开页面需刷新一次）');
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
       if (tab?.id != null) {
@@ -239,6 +327,7 @@ export function PopupApp() {
           payload: { tabId: tab.id },
         });
       }
+      await refreshPageModelNeed();
     } catch (err) {
       setPageMsg(err instanceof Error ? err.message : '权限请求失败');
     }
@@ -250,6 +339,8 @@ export function PopupApp() {
     (state?.status === 'need_model_download' ||
       state?.status === 'downloading_model' ||
       state?.status === 'translator_unavailable' ||
+      pageNeedModel ||
+      (Boolean(settings.pageBilingualEnabled) && pageNeedModel) ||
       downloadMsg.length > 0);
 
   const statusTone =
@@ -512,8 +603,8 @@ export function PopupApp() {
         {showDownload ? (
           <div className="download-box">
             <p className="ytst-hint">
-              首次使用基础版可能需要下载浏览器端翻译模型（Chrome Translator
-              API）。请点击下方按钮（需用户手势）。
+              首次使用基础版（YouTube 字幕或网页双语）可能需要下载浏览器端翻译模型（Chrome
+              Translator API）。请点击下方按钮（需用户手势）；下载完成后会自动重试译文。
             </p>
             {downloadPct != null ? (
               <div className="ytst-progress">

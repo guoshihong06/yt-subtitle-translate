@@ -6,7 +6,11 @@ export const PAGE_TRANSLATION_CLASS = 'ytst-page-translation';
 export const PAGE_HOST_CLASS = 'ytst-page-bilingual-host';
 export const PAGE_STYLE_ID = 'ytst-page-bilingual-style';
 
-/** Block-level candidates we consider for paragraph bilingual reading. */
+/**
+ * Block-level candidates for paragraph bilingual reading.
+ * Intentionally omits td/th (tables/infoboxes break layout).
+ * Includes .hatnote for Wikipedia-style notes.
+ */
 export const PAGE_BLOCK_SELECTOR = [
   'p',
   'li',
@@ -20,11 +24,9 @@ export const PAGE_BLOCK_SELECTOR = [
   'dd',
   'dt',
   'figcaption',
-  'td',
-  'th',
   'summary',
-  'article',
-  'section',
+  '.hatnote',
+  '.dablink',
 ].join(',');
 
 /** Tags that must never be translated as page text. */
@@ -59,15 +61,95 @@ export const PAGE_SKIP_TAGS = new Set([
   'PICTURE',
   'SOURCE',
   'TRACK',
+  'TD',
+  'TH',
+  'TABLE',
+  'THEAD',
+  'TBODY',
+  'TFOOT',
+  'TR',
 ]);
 
-/** Closest-selector: skip interactive / chrome / code regions. */
-export const PAGE_SKIP_CLOSEST =
-  'script, style, noscript, template, svg, canvas, video, audio, iframe, code, pre, samp, kbd, textarea, input, select, button, [contenteditable=""], [contenteditable="true"], [role="textbox"], nav, [role="navigation"], [role="menu"], [role="menubar"], [aria-hidden="true"]';
+/**
+ * Closest-selector: skip interactive / chrome / code / nav / breadcrumb / toc.
+ * Keep article prose; drop UI chrome that flooded Wikipedia with li hosts.
+ */
+export const PAGE_SKIP_CLOSEST = [
+  'script',
+  'style',
+  'noscript',
+  'template',
+  'svg',
+  'canvas',
+  'video',
+  'audio',
+  'iframe',
+  'code',
+  'pre',
+  'samp',
+  'kbd',
+  'textarea',
+  'input',
+  'select',
+  'button',
+  'table',
+  '[contenteditable=""]',
+  '[contenteditable="true"]',
+  '[role="textbox"]',
+  'nav',
+  '[role="navigation"]',
+  '[role="menu"]',
+  '[role="menubar"]',
+  '[role="tablist"]',
+  '[role="breadcrumb"]',
+  '[aria-hidden="true"]',
+  'footer',
+  '[role="banner"]',
+  '[role="contentinfo"]',
+  // Generic breadcrumbs / menus / TOC
+  '.breadcrumb',
+  '.breadcrumbs',
+  '.Breadcrumb',
+  '[class*="breadcrumb" i]',
+  '[class*="Breadcrumb"]',
+  '#breadcrumb',
+  '#breadcrumbs',
+  '.toc',
+  '#toc',
+  '.table-of-contents',
+  '[class*="table-of-contents" i]',
+  '.sidebar',
+  '.menu',
+  '.navbox',
+  '.navbar',
+  // Wikipedia / MediaWiki chrome
+  '#mw-navigation',
+  '#mw-panel',
+  '#mw-head',
+  '#footer',
+  '.mw-jump-link',
+  '.vector-header',
+  '.vector-main-menu',
+  '.vector-page-toolbar',
+  '.vector-toc',
+  '.vector-menu',
+  '.vector-breadcrumbs',
+  '.mw-portlet',
+  '.mw-editsection',
+  '.noprint',
+  '.navbox',
+  '.vertical-navbox',
+  '.infobox',
+  // MDN chrome
+  '.breadcrumbs-container',
+  '.article-footer',
+  '.page-menu',
+  '.sidebar-container',
+  '#languages-menu',
+].join(', ');
 
 /**
  * YouTube player / caption / our own overlay regions — never touch these.
- * Keeps page bilingual from fighting the YouTube caption mode.
  */
 export const YOUTUBE_EXCLUDE_CLOSEST = [
   '#movie_player',
@@ -84,7 +166,14 @@ export const YOUTUBE_EXCLUDE_CLOSEST = [
   `.${PAGE_TRANSLATION_CLASS}`,
 ].join(', ');
 
+/** Paragraph-like min length; list items use a higher bar to cut chrome. */
 export const PAGE_MIN_TEXT_CHARS = 8;
+export const PAGE_MIN_LIST_ITEM_CHARS = 28;
 export const PAGE_MAX_TEXT_CHARS = 4000;
 export const PAGE_TRANSLATE_BATCH_SIZE = 8;
 export const PAGE_MUTATION_DEBOUNCE_MS = 350;
+
+/** Fixed rem size so translations under h1/h2 stay comfortable. */
+export const PAGE_TRANSLATION_FONT_SIZE_REM = 0.9375;
+
+export const PAGE_BILINGUAL_PENDING_KEY = 'page_bilingual_pending_v1';
