@@ -1,6 +1,6 @@
 {
   "name": "yt-subtitle-translate",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "private": true,
   "type": "module",
   "description": "字幕与网页翻译：YouTube 字幕预翻 + 网页双语对照（基础版 Chrome Translator API / 高级版 LLM）",

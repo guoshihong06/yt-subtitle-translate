@@ -8,6 +8,7 @@ import {
   PAGE_TRANSLATION_ATTR,
   PAGE_TRANSLATION_CLASS,
   evaluateBlockText,
+  isIncompleteTranslationStatus,
   isModelDownloadError,
   pageBlockSelector,
   shouldConsiderElement,
@@ -88,6 +89,7 @@ export class PageBilingualController {
   private scanning = false;
   private stopped = false;
   private modelBlocked = false;
+  private recovering = false;
   private translator = new BackgroundTranslator(() => ({
     channel: this.settings?.translateChannel ?? 'basic',
     apiBaseUrl: this.settings?.apiBaseUrl ?? '',
@@ -232,11 +234,25 @@ export class PageBilingualController {
     return normalizeSegmentText(parts.join(' '));
   }
 
+  private collectIncompleteHosts(): HostRecord[] {
+    const out: HostRecord[] = [];
+    for (const rec of this.hosts.values()) {
+      if (this.translated.has(rec.id) || this.inFlight.has(rec.id)) continue;
+      const status = rec.node.getAttribute('data-status');
+      if (
+        this.failed.has(rec.id) ||
+        isIncompleteTranslationStatus(status)
+      ) {
+        out.push(rec);
+      }
+    }
+    return out;
+  }
+
   private async retryFailedHosts(): Promise<void> {
     if (!this.enabled) return;
-    const batch = [...this.failed.keys()]
-      .map((id) => this.hosts.get(id))
-      .filter((r): r is HostRecord => Boolean(r));
+    this.modelBlocked = false;
+    const batch = this.collectIncompleteHosts();
     for (const r of batch) {
       this.failed.delete(r.id);
       r.node.setAttribute('data-status', 'pending');
@@ -244,9 +260,62 @@ export class PageBilingualController {
     }
     for (let i = 0; i < batch.length; i += PAGE_TRANSLATE_BATCH_SIZE) {
       await this.translateBatch(batch.slice(i, i + PAGE_TRANSLATE_BATCH_SIZE));
+      if (this.modelBlocked) break;
     }
     // Also pick up any not-yet-attempted segments
     void this.scanAndTranslate();
+  }
+
+
+  private scheduleRecoverIncomplete(): void {
+    if (this.recovering || !this.enabled) return;
+    this.recovering = true;
+    void (async () => {
+      try {
+        const batch = this.collectIncompleteHosts();
+        if (batch.length === 0) {
+          void this.scanAndTranslate();
+          return;
+        }
+        for (const r of batch) {
+          this.failed.delete(r.id);
+          r.node.setAttribute('data-status', 'pending');
+          r.node.textContent = '翻译中…';
+        }
+        for (let i = 0; i < batch.length; i += PAGE_TRANSLATE_BATCH_SIZE) {
+          await this.translateBatch(batch.slice(i, i + PAGE_TRANSLATE_BATCH_SIZE));
+          if (this.modelBlocked) break;
+        }
+        if (!this.modelBlocked) {
+          void this.scanAndTranslate();
+        }
+      } finally {
+        this.recovering = false;
+      }
+    })();
+  }
+
+  /** If Chrome reports the model ready, clear the block and finish leftovers. */
+  private async maybeUnblockFromAvailability(): Promise<void> {
+    if (!this.enabled || !this.modelBlocked) return;
+    try {
+      const avail = await chrome.runtime.sendMessage({
+        type: 'GET_TRANSLATOR_AVAILABILITY',
+        payload: {
+          sourceLang: 'en',
+          targetLang: this.settings?.targetLang ?? 'zh-CN',
+        },
+      });
+      if (avail?.availability === 'available') {
+        this.modelBlocked = false;
+        await chrome.storage.local
+          .remove('page_bilingual_need_model')
+          .catch(() => undefined);
+        await this.retryFailedHosts();
+      }
+    } catch {
+      /* ignore */
+    }
   }
 
   private async scanAndTranslate(): Promise<void> {
@@ -254,6 +323,14 @@ export class PageBilingualController {
     if (shouldDisablePageBilingualOnUrl(location.href)) return;
     this.scanning = true;
     try {
+      if (this.modelBlocked) {
+        // Quietly recover when the model became usable without a toggle.
+        await this.maybeUnblockFromAvailability();
+        if (!this.modelBlocked) {
+          // Unblock already kicked retryFailedHosts; avoid double work this tick.
+          return;
+        }
+      }
       const pending: HostRecord[] = [];
       const nodes = document.querySelectorAll(pageBlockSelector());
       for (const node of nodes) {
@@ -275,13 +352,19 @@ export class PageBilingualController {
         let id = Number(el.getAttribute(PAGE_SEG_ID_ATTR) || 0);
         if (id > 0) {
           if (this.translated.has(id) || this.inFlight.has(id)) continue;
-          if (this.failed.has(id) && this.modelBlocked) continue;
+          if (this.failed.has(id) && this.modelBlocked) {
+            // Keep label honest while blocked (avoid frozen 「翻译中…」).
+            const prev = this.hosts.get(id);
+            if (prev) {
+              prev.node.setAttribute('data-status', 'need_download');
+              prev.node.textContent = '需要先下载浏览器翻译模型';
+            }
+            continue;
+          }
           const prev = this.hosts.get(id);
-          if (
-            prev &&
-            prev.text === evaluated.text &&
-            !this.failed.has(id)
-          ) {
+          const status = prev?.node.getAttribute('data-status');
+          // Only skip when already done; pending/error must be re-queued.
+          if (prev && prev.text === evaluated.text && status === 'done') {
             continue;
           }
         } else {
@@ -321,6 +404,8 @@ export class PageBilingualController {
         this.hosts.set(id, rec);
         if (this.modelBlocked) {
           this.failed.set(id, 'need_download');
+          rec.node.setAttribute('data-status', 'need_download');
+          rec.node.textContent = '需要先下载浏览器翻译模型';
           continue;
         }
         pending.push(rec);
@@ -353,6 +438,7 @@ export class PageBilingualController {
         glossary: this.settings?.glossary,
       });
       const byId = new Map(results.map((x) => [x.id, x.text]));
+      let anyOk = false;
       for (const r of batch) {
         const text = byId.get(r.id);
         if (!text) {
@@ -361,10 +447,20 @@ export class PageBilingualController {
           this.failed.set(r.id, 'empty');
           continue;
         }
+        anyOk = true;
         this.translated.set(r.id, text);
         this.failed.delete(r.id);
         r.node.setAttribute('data-status', 'done');
         r.node.textContent = text;
+      }
+      if (anyOk) {
+        // Reality: translation works — clear blocked flag and finish leftovers
+        // without requiring the user to toggle off/on.
+        this.modelBlocked = false;
+        void chrome.storage.local
+          .remove('page_bilingual_need_model')
+          .catch(() => undefined);
+        this.scheduleRecoverIncomplete();
       }
     } catch (err) {
       const code = err instanceof TranslateError ? err.code : 'other';

@@ -12,7 +12,11 @@ import type {
   TranslateChannel,
 } from '@/shared/types';
 import { trackKey } from '@/core/captions';
-import { PAGE_BILINGUAL_PENDING_KEY } from '@/core/page';
+import {
+  PAGE_BILINGUAL_PENDING_KEY,
+  friendlyDownloadError,
+  shouldClearDownloadUi,
+} from '@/core/page';
 
 const emptySettings: ExtensionSettings = {
   enabled: true,
@@ -104,14 +108,13 @@ export function PopupApp() {
   async function downloadModel() {
     setBusy(true);
     setDownloadMsg('开始下载…');
-    setDownloadPct(0);
+    setDownloadPct(null);
     try {
-      // Prefer creating in popup (has user gesture). Fall back to offscreen message.
       const sourceLang =
         state?.tracks?.find((t) => trackKey(t) === state.selectedTrackKey)
           ?.languageCode ??
         state?.tracks?.[0]?.languageCode ??
-        'en'; // webpage bilingual also uses en→zh
+        'en';
       const targetLang = settings.targetLang || 'zh-CN';
 
       const T = (globalThis as unknown as { Translator?: {
@@ -123,6 +126,8 @@ export function PopupApp() {
         }) => Promise<{ translate: (s: string) => Promise<string>; destroy?: () => void }>;
       } }).Translator;
 
+      let ready = false;
+
       if (T) {
         const toCode = (code: string) => {
           const l = code.toLowerCase();
@@ -133,51 +138,105 @@ export function PopupApp() {
         };
         const sourceLanguage = toCode(sourceLang);
         const targetLanguage = toCode(targetLang);
-        const translator = await T.create({
-          sourceLanguage,
-          targetLanguage,
-          monitor(m) {
-            m.addEventListener('downloadprogress', ((e: Event) => {
-              const pe = e as ProgressEvent;
-              if (typeof pe.loaded === 'number') {
-                setDownloadPct(pe.loaded);
-                setDownloadMsg(`下载进度 ${Math.round(pe.loaded * 100)}%`);
-              }
-            }) as EventListener);
-          },
-        });
-        translator.destroy?.();
-        setDownloadMsg('模型已就绪。正在通知页面开始翻译…');
-        await chrome.storage.local.remove('page_bilingual_need_model');
-        setPageNeedModel(false);
-      } else {
+        try {
+          setDownloadMsg('正在准备翻译模型…');
+          const translator = await T.create({
+            sourceLanguage,
+            targetLanguage,
+            monitor(m) {
+              m.addEventListener('downloadprogress', ((e: Event) => {
+                const pe = e as ProgressEvent;
+                if (typeof pe.loaded === 'number') {
+                  setDownloadPct(pe.loaded);
+                  setDownloadMsg(`下载进度 ${Math.round(pe.loaded * 100)}%`);
+                }
+              }) as EventListener);
+            },
+          });
+          translator.destroy?.();
+          ready = true;
+        } catch (createErr) {
+          // Popup create can fail even when offscreen / later batches work.
+          setDownloadPct(null);
+          setDownloadMsg(friendlyDownloadError(createErr));
+        }
+      }
+
+      if (!ready) {
         const res = await chrome.runtime.sendMessage({
           type: 'ENSURE_TRANSLATOR_MODEL',
           payload: { sourceLang, targetLang },
         });
-        if (!res?.ok) {
+        if (res?.ok) {
+          ready = true;
+        } else if (!T) {
+          setDownloadPct(null);
           setDownloadMsg(
-            res?.error ??
-              '当前 Chrome 无 Translator API（需桌面版 Chrome 138+），或请改用高级设置',
+            friendlyDownloadError(
+              res?.error ??
+                '当前 Chrome 无 Translator API（需桌面版 Chrome 138+），或请改用高级设置',
+            ),
           );
-          return;
         }
-        setDownloadMsg('模型已就绪（经 offscreen）。');
-        await chrome.storage.local.remove('page_bilingual_need_model');
-        setPageNeedModel(false);
       }
 
-      // Nudge content script to retry hydrate (SET_SETTINGS is a no-op
-      // when the channel is already basic, so also send RETRY_TRANSLATE).
-      await chrome.runtime.sendMessage({
-        type: 'SET_SETTINGS',
-        payload: { translateChannel: 'basic' },
+      // Quiet re-check: availability or live page progress wins over a create() failure.
+      const avail = await chrome.runtime.sendMessage({
+        type: 'GET_TRANSLATOR_AVAILABILITY',
+        payload: { sourceLang: 'en', targetLang },
       });
-      await chrome.runtime.sendMessage({ type: 'RETRY_TRANSLATE' });
-      await refreshSettings();
-      await refreshState();
+      const availability = avail?.availability as string | undefined;
+
+      let translatedCount = 0;
+      try {
+        const [tab] = await chrome.tabs.query({
+          active: true,
+          currentWindow: true,
+        });
+        if (tab?.id != null) {
+          const st = (await chrome.tabs.sendMessage(tab.id, {
+            type: 'GET_PAGE_BILINGUAL_STATE',
+          })) as { translatedCount?: number } | undefined;
+          translatedCount = st?.translatedCount ?? 0;
+        }
+      } catch {
+        /* not a page-bilingual tab */
+      }
+
+      if (
+        ready ||
+        shouldClearDownloadUi({ availability, translatedCount })
+      ) {
+        setDownloadPct(null);
+        setDownloadMsg(
+          translatedCount > 0
+            ? '翻译已可用，正在同步页面译文…'
+            : '模型已就绪，正在通知页面开始翻译…',
+        );
+        await chrome.storage.local.remove('page_bilingual_need_model');
+        setPageNeedModel(false);
+        await chrome.runtime.sendMessage({
+          type: 'SET_SETTINGS',
+          payload: { translateChannel: 'basic' },
+        });
+        await chrome.runtime.sendMessage({ type: 'RETRY_TRANSLATE' });
+        await refreshSettings();
+        await refreshState();
+        await refreshPageModelNeed();
+        return;
+      }
+
+      setDownloadPct(null);
+      setDownloadMsg(
+        availability === 'downloadable' || availability === 'downloading'
+          ? '模型尚未就绪，请稍后再点一次下载'
+          : friendlyDownloadError('create failed'),
+      );
+      await refreshPageModelNeed();
     } catch (err) {
-      setDownloadMsg(err instanceof Error ? err.message : String(err));
+      setDownloadPct(null);
+      setDownloadMsg(friendlyDownloadError(err));
+      await refreshPageModelNeed();
     } finally {
       setBusy(false);
     }
@@ -189,11 +248,6 @@ export function PopupApp() {
 
 
   async function refreshPageModelNeed() {
-    const stored = await chrome.storage.local.get(['page_bilingual_need_model']);
-    if (stored.page_bilingual_need_model) {
-      setPageNeedModel(true);
-      return;
-    }
     const s = await chrome.runtime.sendMessage({ type: 'GET_SETTINGS' });
     const enabled = Boolean(s?.settings?.pageBilingualEnabled);
     const channel = s?.settings?.translateChannel ?? 'basic';
@@ -201,16 +255,68 @@ export function PopupApp() {
       setPageNeedModel(false);
       return;
     }
+
+    let availability: string | undefined;
     try {
       const avail = await chrome.runtime.sendMessage({
         type: 'GET_TRANSLATOR_AVAILABILITY',
-        payload: { sourceLang: 'en', targetLang: s?.settings?.targetLang ?? 'zh-CN' },
+        payload: {
+          sourceLang: 'en',
+          targetLang: s?.settings?.targetLang ?? 'zh-CN',
+        },
       });
-      const a = avail?.availability as string | undefined;
-      setPageNeedModel(a === 'downloadable' || a === 'downloading');
+      availability = avail?.availability as string | undefined;
     } catch {
       /* ignore */
     }
+
+    let translatedCount = 0;
+    try {
+      const [tab] = await chrome.tabs.query({
+        active: true,
+        currentWindow: true,
+      });
+      if (tab?.id != null) {
+        const st = (await chrome.tabs.sendMessage(tab.id, {
+          type: 'GET_PAGE_BILINGUAL_STATE',
+        })) as { translatedCount?: number } | undefined;
+        translatedCount = st?.translatedCount ?? 0;
+      }
+    } catch {
+      /* ignore */
+    }
+
+    const stored = await chrome.storage.local.get(['page_bilingual_need_model']);
+    if (
+      shouldClearDownloadUi({
+        availability,
+        translatedCount,
+        staleNeedFlag: Boolean(stored.page_bilingual_need_model),
+      })
+    ) {
+      await chrome.storage.local.remove('page_bilingual_need_model');
+      setPageNeedModel(false);
+      setDownloadPct(null);
+      // Functional update so a stale interval closure can still clear failure UI.
+      setDownloadMsg((prev) => {
+        if (!prev) return prev;
+        if (
+          /Unable to create|暂时无法|模型|下载|开始下载|0%|create translator|未完成/i.test(
+            prev,
+          )
+        ) {
+          return '';
+        }
+        return prev;
+      });
+      return;
+    }
+
+    setPageNeedModel(
+      Boolean(stored.page_bilingual_need_model) ||
+        availability === 'downloadable' ||
+        availability === 'downloading',
+    );
   }
 
   async function finishPendingPageEnable() {

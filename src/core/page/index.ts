@@ -47,8 +47,11 @@ export {
   shouldDisablePageBilingualOnUrl,
 } from './urlRules';
 export {
+  friendlyDownloadError,
+  isIncompleteTranslationStatus,
   isModelDownloadError,
   pageModelStatusFromAvailability,
+  shouldClearDownloadUi,
   shouldRetryPageHosts,
   type PageModelStatus,
 } from './modelStatus';
