@@ -55,6 +55,11 @@ describe('page model status', () => {
     );
     expect(zh).toMatch(/中文|模型|重试|忽略/);
     expect(zh).not.toMatch(/Unable to create/);
+    const quota = friendlyDownloadError(
+      new Error('The translation service count exceeded the limitation.'),
+    );
+    expect(quota).toMatch(/上限/);
+    expect(quota).not.toMatch(/limitation/);
   });
 
   it('clears download UI when availability or live translations say ready', () => {

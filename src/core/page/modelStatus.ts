@@ -51,6 +51,9 @@ export function shouldRetryPageHosts(opts: {
  */
 export function friendlyDownloadError(raw: unknown): string {
   const msg = raw instanceof Error ? raw.message : String(raw ?? '');
+  if (/translation service count exceeded|exceeded the limitation|翻译实例已达/i.test(msg)) {
+    return '浏览器翻译实例已达上限，请稍后再试，或关闭其他正在翻译的标签页';
+  }
   if (/Unable to create translator|create translator|given source and target/i.test(msg)) {
     return '暂时无法创建翻译模型，请稍后再试；若页面已出现中文可忽略此提示';
   }

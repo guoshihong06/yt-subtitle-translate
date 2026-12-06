@@ -23,9 +23,14 @@ export {
 export {
   ChromeBuiltinTranslator,
   checkTranslatorAvailability,
+  countCachedChromeTranslators,
   ensureChromeTranslator,
   getTranslatorStatic,
   isTranslatorApiPresent,
+  isTranslatorQuotaError,
+  releaseChromeTranslator,
+  resetChromeTranslatorHandlesForTests,
+  translatorPairKey,
   type TranslatorAvailability,
 } from './chromeBuiltin';
 export { toTranslatorLang } from './langCodes';

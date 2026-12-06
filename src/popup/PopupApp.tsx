@@ -138,27 +138,42 @@ export function PopupApp() {
         };
         const sourceLanguage = toCode(sourceLang);
         const targetLanguage = toCode(targetLang);
+        let availability: string | undefined;
         try {
-          setDownloadMsg('正在准备翻译模型…');
-          const translator = await T.create({
+          availability = await T.availability({
             sourceLanguage,
             targetLanguage,
-            monitor(m) {
-              m.addEventListener('downloadprogress', ((e: Event) => {
-                const pe = e as ProgressEvent;
-                if (typeof pe.loaded === 'number') {
-                  setDownloadPct(pe.loaded);
-                  setDownloadMsg(`下载进度 ${Math.round(pe.loaded * 100)}%`);
-                }
-              }) as EventListener);
-            },
           });
-          translator.destroy?.();
+        } catch {
+          availability = undefined;
+        }
+        // Already usable — do not call create() in the popup (it occupies a
+        // profile-wide Translator slot and can trip Chrome's service cap).
+        if (availability === 'available') {
           ready = true;
-        } catch (createErr) {
-          // Popup create can fail even when offscreen / later batches work.
-          setDownloadPct(null);
-          setDownloadMsg(friendlyDownloadError(createErr));
+        } else {
+          try {
+            setDownloadMsg('正在准备翻译模型…');
+            const translator = await T.create({
+              sourceLanguage,
+              targetLanguage,
+              monitor(m) {
+                m.addEventListener('downloadprogress', ((e: Event) => {
+                  const pe = e as ProgressEvent;
+                  if (typeof pe.loaded === 'number') {
+                    setDownloadPct(pe.loaded);
+                    setDownloadMsg(`下载进度 ${Math.round(pe.loaded * 100)}%`);
+                  }
+                }) as EventListener);
+              },
+            });
+            translator.destroy?.();
+            ready = true;
+          } catch (createErr) {
+            // Popup create can fail even when offscreen / later batches work.
+            setDownloadPct(null);
+            setDownloadMsg(friendlyDownloadError(createErr));
+          }
         }
       }
 

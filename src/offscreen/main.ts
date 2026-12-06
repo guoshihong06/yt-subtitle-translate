@@ -5,7 +5,6 @@
 import {
   checkTranslatorAvailability,
   ChromeBuiltinTranslator,
-  ensureChromeTranslator,
   isTranslatorApiPresent,
 } from '@/core/translate';
 import { EXTENSION_NAME } from '@/shared/constants';
@@ -60,7 +59,8 @@ async function handle(message: {
     case 'ENSURE_TRANSLATOR_MODEL': {
       const sourceLang = String(message.payload?.sourceLang ?? 'en');
       const targetLang = String(message.payload?.targetLang ?? 'zh-CN');
-      await ensureChromeTranslator({
+      // Reuse the same handle as OFFSCREEN_TRANSLATE — do not create a second service.
+      await translator.ensureReady({
         sourceLang,
         targetLang,
         onProgress: (loaded) => {
