@@ -52,3 +52,29 @@ export function originPermissionPattern(
     return null;
   }
 }
+
+/**
+ * Whether the background should attempt tabs.sendMessage for page bilingual.
+ * Unknown / missing URLs are included: skipping them dropped background tabs
+ * when chrome.tabs.query omitted tab.url (no "tabs" permission).
+ * YouTube is excluded — caption mode owns those pages.
+ */
+export function shouldNotifyPageTab(url?: string | null): boolean {
+  if (!url) return true;
+  if (shouldDisablePageBilingualOnUrl(url)) return false;
+  if (isHttpPageUrl(url)) return true;
+  return false;
+}
+
+export type PageBilingualApplyAction = 'start' | 'stop' | 'rescan' | 'noop';
+
+/** Map current running state + desired setting to a controller action. */
+export function pageBilingualApplyAction(
+  currentlyRunning: boolean,
+  wantEnabled: boolean,
+): PageBilingualApplyAction {
+  if (wantEnabled && !currentlyRunning) return 'start';
+  if (!wantEnabled && currentlyRunning) return 'stop';
+  if (wantEnabled && currentlyRunning) return 'rescan';
+  return 'noop';
+}

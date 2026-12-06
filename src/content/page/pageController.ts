@@ -11,11 +11,16 @@ import {
   isIncompleteTranslationStatus,
   isModelDownloadError,
   pageBlockSelector,
+  pageBilingualApplyAction,
   shouldConsiderElement,
   shouldDisablePageBilingualOnUrl,
   normalizeSegmentText,
 } from '@/core/page';
-import { loadSettings } from '@/core/storage';
+import {
+  loadSettings,
+  mergeSettings,
+  SETTINGS_STORAGE_KEY,
+} from '@/core/storage';
 import { EXTENSION_NAME } from '@/shared/constants';
 import type { ExtensionSettings } from '@/shared/types';
 import { TranslateError, type TranslateItem } from '@/core/translate/types';
@@ -107,6 +112,7 @@ export class PageBilingualController {
     this.settings = await loadSettings();
     this.ensureStyle();
     this.bindMessages();
+    this.bindSettingsWatch();
     await this.applySettings(this.settings);
   }
 
@@ -152,22 +158,41 @@ export class PageBilingualController {
     });
   }
 
+  /**
+   * storage.onChanged reaches every injected content script, including
+   * background tabs that may miss tabs.sendMessage if the SW exits early
+   * or tab.url was hidden from query().
+   */
+  private bindSettingsWatch(): void {
+    if (!chrome.storage?.onChanged) return;
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area !== 'local' || !changes[SETTINGS_STORAGE_KEY]) return;
+      const next = mergeSettings(
+        changes[SETTINGS_STORAGE_KEY].newValue as
+          | Partial<ExtensionSettings>
+          | undefined,
+      );
+      void this.applySettings(next);
+    });
+  }
+
   private async applySettings(settings: ExtensionSettings): Promise<void> {
     this.settings = settings;
     const want = Boolean(settings.pageBilingualEnabled);
-    if (want && !this.enabled) {
+    const action = pageBilingualApplyAction(this.enabled, want);
+    if (action === 'start') {
       this.enabled = true;
       this.stopped = false;
       this.startObserver();
       void this.scanAndTranslate();
       console.info(`[${EXTENSION_NAME}] page bilingual on`);
-    } else if (!want && this.enabled) {
+    } else if (action === 'stop') {
       this.enabled = false;
       this.stopObserver();
       this.clearTranslations();
       this.modelBlocked = false;
       console.info(`[${EXTENSION_NAME}] page bilingual off`);
-    } else if (want && this.enabled) {
+    } else if (action === 'rescan') {
       void this.scanAndTranslate();
     }
   }

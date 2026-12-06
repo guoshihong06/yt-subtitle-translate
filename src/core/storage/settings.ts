@@ -1,7 +1,8 @@
 import { DEFAULTS } from '@/shared/constants';
 import type { ExtensionSettings } from '@/shared/types';
 
-const STORAGE_KEY = 'settings_v1';
+export const SETTINGS_STORAGE_KEY = 'settings_v1';
+const STORAGE_KEY = SETTINGS_STORAGE_KEY;
 
 export const DEFAULT_SETTINGS: ExtensionSettings = {
   enabled: DEFAULTS.enabled,

@@ -44,7 +44,10 @@ export {
 export {
   isHttpPageUrl,
   originPermissionPattern,
+  pageBilingualApplyAction,
   shouldDisablePageBilingualOnUrl,
+  shouldNotifyPageTab,
+  type PageBilingualApplyAction,
 } from './urlRules';
 export {
   friendlyDownloadError,

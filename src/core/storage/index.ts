@@ -1,5 +1,6 @@
 export {
   DEFAULT_SETTINGS,
+  SETTINGS_STORAGE_KEY,
   mergeSettings,
   loadSettings,
   saveSettings,

@@ -14,6 +14,7 @@ import {
   EXTENSION_VERSION,
   YOUTUBE_URL_PATTERNS,
 } from '@/shared/constants';
+import { shouldNotifyPageTab } from '@/core/page';
 import { createPong, isRuntimeMessage } from '@/shared/messages';
 import type {
   ExtensionSettings,
@@ -569,24 +570,32 @@ async function ensurePageBilingualScript(tabId: number): Promise<boolean> {
 }
 
 async function injectPageBilingualIntoOpenTabs(): Promise<void> {
-  const tabs = await chrome.tabs.query({});
+  const tabs = await queryPageBilingualTabs();
   for (const tab of tabs) {
-    if (tab.id == null || !tab.url) continue;
-    if (!/^https?:/i.test(tab.url)) continue;
-    if (/youtube\.com|youtu\.be/i.test(tab.url)) continue;
+    if (tab.id == null) continue;
     await ensurePageBilingualScript(tab.id);
-    void chrome.tabs
+    await chrome.tabs
       .sendMessage(tab.id, { type: 'PAGE_BILINGUAL_REFRESH' })
       .catch(() => undefined);
   }
 }
 
-async function broadcastToPageTabs(message: unknown): Promise<void> {
+async function queryPageBilingualTabs(): Promise<chrome.tabs.Tab[]> {
   const tabs = await chrome.tabs.query({});
-  for (const tab of tabs) {
-    if (tab.id == null || !tab.url) continue;
-    if (!/^https?:/i.test(tab.url)) continue;
-    if (/youtube\.com|youtu\.be/i.test(tab.url)) continue;
-    void chrome.tabs.sendMessage(tab.id, message).catch(() => undefined);
-  }
+  return tabs.filter(
+    (tab) => tab.id != null && shouldNotifyPageTab(tab.url ?? null),
+  );
+}
+
+async function broadcastToPageTabs(message: unknown): Promise<void> {
+  const tabs = await queryPageBilingualTabs();
+  // Await every send so the MV3 service worker is not killed mid-broadcast.
+  // Missing tab.url used to skip already-injected background pages.
+  await Promise.all(
+    tabs.map((tab) =>
+      tab.id == null
+        ? Promise.resolve()
+        : chrome.tabs.sendMessage(tab.id, message).catch(() => undefined),
+    ),
+  );
 }
