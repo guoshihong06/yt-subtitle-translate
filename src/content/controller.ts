@@ -169,16 +169,22 @@ export class ContentController {
         }
       },
       onExportSrt: () => {
+        if (this.sentences.length === 0) return;
+        const body = this.panel.buildSrt(this.displayCues);
+        if (!body.trim()) return;
         downloadText(
           `${this.videoId ?? 'captions'}.srt`,
-          this.panel.buildSrt(this.displayCues),
+          body,
           'application/x-subrip',
         );
       },
       onExportTxt: () => {
+        if (this.sentences.length === 0) return;
+        const body = this.panel.buildTxt();
+        if (!body.trim()) return;
         downloadText(
           `${this.videoId ?? 'captions'}.txt`,
-          this.panel.buildTxt(),
+          body,
           'text/plain',
         );
       },
@@ -845,7 +851,9 @@ export class ContentController {
     this.scheduler.setSentences(this.sentences);
 
     this.video?.addEventListener('seeked', () => {
-      this.scheduler?.setPlayhead(this.video?.currentTime ?? 0);
+      const t = this.video?.currentTime ?? 0;
+      this.panel.setPlayhead(t);
+      this.scheduler?.setPlayhead(t);
     });
     this.startPlayheadTicker();
   }
@@ -854,10 +862,12 @@ export class ContentController {
   private startPlayheadTicker(): void {
     this.stopPlayheadTicker();
     this.playheadTimer = window.setInterval(() => {
-      if (!this.scheduler || !this.video) return;
-      if (this.video.paused) return;
-      this.scheduler.setPlayhead(this.video.currentTime);
-    }, 500);
+      if (!this.video) return;
+      const t = this.video.currentTime;
+      this.panel.setPlayhead(t);
+      if (!this.scheduler || this.video.paused) return;
+      this.scheduler.setPlayhead(t);
+    }, 400);
   }
 
   private stopPlayheadTicker(): void {
@@ -996,6 +1006,7 @@ export class ContentController {
   private setStatus(status: ExtensionStatus, detail = ''): void {
     this.status = status;
     this.statusDetail = detail || STATUS_LABELS[status] || status;
+    this.panel.setStatus(this.status, this.statusDetail);
     this.publishState();
   }
 
