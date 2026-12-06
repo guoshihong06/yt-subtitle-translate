@@ -218,19 +218,12 @@ function applyPreset(
 const NATIVE_HIDE_STYLE_ID = 'ytst-hide-native-captions';
 
 /**
- * Hide YouTube's native caption window aggressively.
- * Opacity alone is not enough on some player builds; Immersive-style
- * extensions typically use display/visibility so English CC cannot sit
- * on top of (or instead of) our translated overlay.
+ * CSS that visually hides native CC without display:none on the caption
+ * DOM we observe. display:none on .caption-window prevented timely reads
+ * for the degraded DOM path (overlay never learned the line ended).
  */
-export function hideNativeCaptions(doc: Document = document): MutationObserver {
-  let style = doc.getElementById(NATIVE_HIDE_STYLE_ID) as HTMLStyleElement | null;
-  if (!style) {
-    style = doc.createElement('style');
-    style.id = NATIVE_HIDE_STYLE_ID;
-    doc.documentElement.appendChild(style);
-  }
-  style.textContent = `
+export function nativeCaptionHideCss(): string {
+  return `
     .ytp-caption-window-container,
     .caption-window,
     .captions-text,
@@ -239,20 +232,31 @@ export function hideNativeCaptions(doc: Document = document): MutationObserver {
       visibility: hidden !important;
       pointer-events: none !important;
     }
-    .caption-window,
-    .ytp-caption-window-container .caption-window {
-      display: none !important;
-    }
     video::cue,
     video::-webkit-media-text-track-display {
       display: none !important;
     }
   `;
+}
+
+/**
+ * Hide YouTube's native caption window visually (opacity/visibility) so our
+ * overlay is readable, while leaving caption nodes in the layout tree so
+ * MutationObserver can still see line changes and clears.
+ */
+export function hideNativeCaptions(doc: Document = document): MutationObserver {
+  let style = doc.getElementById(NATIVE_HIDE_STYLE_ID) as HTMLStyleElement | null;
+  if (!style) {
+    style = doc.createElement('style');
+    style.id = NATIVE_HIDE_STYLE_ID;
+    doc.documentElement.appendChild(style);
+  }
+  style.textContent = nativeCaptionHideCss();
   const hideNode = (n: Element) => {
     const el = n as HTMLElement;
     el.style.setProperty('opacity', '0', 'important');
     el.style.setProperty('visibility', 'hidden', 'important');
-    el.style.setProperty('display', 'none', 'important');
+    // Do NOT set display:none — observer needs live caption text updates.
   };
   const sweep = () => {
     doc

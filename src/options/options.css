@@ -85,3 +85,24 @@ body {
     padding: var(--ytst-space-4);
   }
 }
+
+.options__status-banner {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  margin: 0 calc(-1 * var(--ytst-space-5));
+  padding: var(--ytst-space-3) var(--ytst-space-5);
+  background: rgba(244, 245, 247, 0.92);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--ytst-border);
+}
+.options__status-banner .ytst-status {
+  max-width: 720px;
+  margin: 0 auto;
+}
+.options__inline-status {
+  min-height: 0;
+}
+.options__inline-status .ytst-status {
+  margin-top: var(--ytst-space-2);
+}

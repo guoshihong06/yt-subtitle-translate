@@ -25,6 +25,8 @@
   --ytst-warning-border: #fde68a;
   --ytst-warning-text: #92400e;
   --ytst-danger-soft: #fef2f2;
+  --ytst-danger-border: #fecaca;
+  --ytst-danger-text: #b91c1c;
   --ytst-focus: #2563eb;
 
   /* Type */
@@ -445,6 +447,29 @@ a:hover {
   border: 1px solid #dbeafe;
   color: var(--ytst-accent-hover);
   font-size: var(--ytst-fs-sm);
+}
+.ytst-status {
+  margin: 0;
+  padding: var(--ytst-space-3) var(--ytst-space-4);
+  border-radius: var(--ytst-radius-sm);
+  font-size: var(--ytst-fs-sm);
+  line-height: var(--ytst-lh-tight);
+  font-weight: 550;
+}
+.ytst-status--info {
+  background: var(--ytst-accent-soft);
+  border: 1px solid #dbeafe;
+  color: var(--ytst-accent-hover);
+}
+.ytst-status--success {
+  background: var(--ytst-success-soft);
+  border: 1px solid #a7f3d0;
+  color: var(--ytst-success-hover);
+}
+.ytst-status--error {
+  background: var(--ytst-danger-soft);
+  border: 1px solid var(--ytst-danger-border);
+  color: var(--ytst-danger-text);
 }
 .ytst-divider {
   height: 1px;

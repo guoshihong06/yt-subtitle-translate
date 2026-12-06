@@ -19,6 +19,67 @@ export interface OpenAICompatibleConfig {
   fetchImpl?: typeof fetch;
 }
 
+/**
+ * Normalize a user-entered OpenAI-compatible base URL to a chat/completions
+ * endpoint. Relay sites often need `/v1` even when the user only typed the origin.
+ *
+ * Rules (after trim + strip trailing slashes):
+ * - already ends with `/chat/completions` → unchanged
+ * - path already contains `/v1` → append `/chat/completions`
+ * - otherwise (origin-only or no `/v1`) → append `/v1/chat/completions`
+ */
+export function normalizeChatCompletionsUrl(baseUrl: string): string {
+  const trimmed = baseUrl.trim().replace(/\/+$/, '');
+  if (!trimmed) return trimmed;
+  if (/\/chat\/completions$/i.test(trimmed)) return trimmed;
+
+  try {
+    const u = new URL(trimmed);
+    const path = (u.pathname || '/').replace(/\/+$/, '') || '/';
+    if (/(^|\/)v1(\/|$)/i.test(path)) {
+      return `${trimmed}/chat/completions`;
+    }
+    return `${trimmed}/v1/chat/completions`;
+  } catch {
+    if (/(^|\/)v1(\/|$)/i.test(trimmed)) {
+      return `${trimmed}/chat/completions`;
+    }
+    return `${trimmed}/v1/chat/completions`;
+  }
+}
+
+/** Host + pathname only (no query/hash/credentials) for safe error messages. */
+export function describeApiEndpoint(url: string): string {
+  try {
+    const u = new URL(url);
+    return `${u.host}${u.pathname}`;
+  } catch {
+    return url.trim().slice(0, 120);
+  }
+}
+
+
+/** chrome.permissions origins pattern for an API base URL (https://host/*). */
+export function apiHostOriginPattern(apiBaseUrl: string): string | null {
+  try {
+    const u = new URL(apiBaseUrl.trim());
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+    return `${u.protocol}//${u.host}/*`;
+  } catch {
+    return null;
+  }
+}
+
+
+export function looksLikeHtmlBody(text: string): boolean {
+  const head = text.trimStart().slice(0, 64).toLowerCase();
+  return (
+    head.startsWith('<!doctype') ||
+    head.startsWith('<html') ||
+    (head.startsWith('<') && !head.startsWith('{') && !head.startsWith('['))
+  );
+}
+
 export class OpenAICompatibleTranslator implements Translator {
   constructor(private readonly config: OpenAICompatibleConfig) {}
 
@@ -29,7 +90,8 @@ export class OpenAICompatibleTranslator implements Translator {
     }
     if (req.items.length === 0) return [];
 
-    const endpoint = joinUrl(baseUrl, '/chat/completions');
+    const endpoint = normalizeChatCompletionsUrl(baseUrl);
+    const endpointLabel = describeApiEndpoint(endpoint);
     const body = {
       model,
       temperature: 0.2,
@@ -66,7 +128,10 @@ export class OpenAICompatibleTranslator implements Translator {
     }
 
     if (response.status === 401 || response.status === 403) {
-      throw new TranslateError('authentication failed', 'auth');
+      throw new TranslateError(
+        `鉴权失败（HTTP ${response.status}，请求：${endpointLabel}）`,
+        'auth',
+      );
     }
     if (response.status === 429) {
       throw new TranslateError('rate limited', 'rate_limit');
@@ -74,19 +139,33 @@ export class OpenAICompatibleTranslator implements Translator {
     if (response.status === 402) {
       throw new TranslateError('quota exceeded', 'quota');
     }
+
+    const rawText = await response.text().catch(() => '');
+
     if (!response.ok) {
-      const text = await response.text().catch(() => '');
-      // Do not log body (may echo prompts); keep short
+      if (looksLikeHtmlBody(rawText)) {
+        throw htmlInsteadOfJsonError(endpointLabel);
+      }
       throw new TranslateError(
-        `HTTP ${response.status}${text ? ` (${text.slice(0, 80)})` : ''}`,
+        `HTTP ${response.status}${rawText ? ` (${rawText.slice(0, 80)})` : ''}`,
         response.status === 408 ? 'timeout' : 'other',
       );
     }
 
-    const json = (await response.json()) as {
+    if (looksLikeHtmlBody(rawText)) {
+      throw htmlInsteadOfJsonError(endpointLabel);
+    }
+
+    let json: {
       choices?: Array<{ message?: { content?: string } }>;
       error?: { message?: string; code?: string };
     };
+    try {
+      json = JSON.parse(rawText) as typeof json;
+    } catch {
+      throw htmlInsteadOfJsonError(endpointLabel);
+    }
+
     if (json.error) {
       const msg = json.error.message ?? 'api error';
       const code =
@@ -107,10 +186,11 @@ export class OpenAICompatibleTranslator implements Translator {
   }
 }
 
-function joinUrl(base: string, path: string): string {
-  const b = base.replace(/\/+$/, '');
-  if (b.endsWith('/chat/completions')) return b;
-  return `${b}${path}`;
+function htmlInsteadOfJsonError(endpointLabel: string): TranslateError {
+  return new TranslateError(
+    `接口返回了网页而不是 JSON，请检查 API 地址是否为 https://你的域名/v1（当前请求：${endpointLabel}）`,
+    'invalid',
+  );
 }
 
 async function fetchWithTimeout(

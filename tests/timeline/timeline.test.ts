@@ -25,7 +25,7 @@ describe('timeline mapping', () => {
     expect(cues.some((c) => c.sentenceId === 1 && c.pending)).toBe(true);
   });
 
-  it('splits long translation and avoids overlap', () => {
+  it('keeps one complete cue per sentence (no char-count temporal splits)', () => {
     const long =
       '这是一段非常非常长的中文翻译，用于测试分行与时间轴拆分是否合理，避免字幕重叠，并且需要超过两行容量。';
     const cues = mapTranslationsToTimeline(
@@ -39,7 +39,11 @@ describe('timeline mapping', () => {
     for (let i = 1; i < cues.length; i++) {
       expect(cues[i].start).toBeGreaterThanOrEqual(cues[i - 1].end - 1e-6);
     }
-    expect(cues.filter((c) => c.sentenceId === 1).length).toBeGreaterThan(1);
+    // Long text stays one timed cue; CSS wraps visually.
+    expect(cues.filter((c) => c.sentenceId === 1)).toHaveLength(1);
+    expect(cues.find((c) => c.sentenceId === 1)?.text).toBe(long);
+    expect(cues.find((c) => c.sentenceId === 1)?.start).toBe(4);
+    expect(cues.find((c) => c.sentenceId === 1)?.end).toBe(8);
   });
 
   it('does not cascade-delay later sentences past their natural starts', () => {
@@ -53,7 +57,6 @@ describe('timeline mapping', () => {
     const translations = new Map(
       many.map((s) => [
         s.id,
-        // Force split into 2 display lines inside a short 1s window
         '这是第一段较长译文，还有第二段也偏长一些。',
       ]),
     );
@@ -62,14 +65,14 @@ describe('timeline mapping', () => {
       maxDisplayLines: 2,
       minCueDisplayMs: 800,
     });
+    expect(cues).toHaveLength(many.length);
     for (const s of many) {
-      const first = cues.find((c) => c.sentenceId === s.id);
-      expect(first).toBeTruthy();
+      const cue = cues.find((c) => c.sentenceId === s.id);
+      expect(cue).toBeTruthy();
       // Must not slide more than ~0.35s past natural start (overlap shrink only)
-      expect(first!.start).toBeLessThanOrEqual(s.start + 0.35);
+      expect(cue!.start).toBeLessThanOrEqual(s.start + 0.35);
     }
   });
-
 
   it('can blank pending cues so English source is not painted', () => {
     const cues = mapTranslationsToTimeline(
@@ -78,14 +81,14 @@ describe('timeline mapping', () => {
       { pendingDisplay: 'blank' },
     );
     const pending = cues.filter((c) => c.sentenceId === 1);
-    expect(pending.length).toBeGreaterThan(0);
-    expect(pending.every((c) => c.pending && c.text === '')).toBe(true);
+    expect(pending).toHaveLength(1);
+    expect(pending[0].pending && pending[0].text === '').toBe(true);
     expect(cues.some((c) => c.sentenceId === 0 && c.text === '你好世界')).toBe(
       true,
     );
   });
 
-  it('binary searches active cue and applies display lead', () => {
+  it('binary searches active cue, applies display lead, and clears after end', () => {
     const cues = mapTranslationsToTimeline(
       sentences,
       new Map([
@@ -101,5 +104,22 @@ describe('timeline mapping', () => {
     const leadIdx = findCueIndexAt(cues, 3.75, 0.3);
     expect(leadIdx).toBeGreaterThanOrEqual(0);
     expect(cues[leadIdx].sentenceId).toBe(1);
+
+    // After cue 0 ends and before lead into cue 1 with lead=0: clear immediately
+    // (cue0 end=4, cue1 start=4 → contiguous; use a gap sentence set)
+    const gapped: Sentence[] = [
+      { id: 0, start: 0, end: 2, text: 'a', cueIndexes: [0] },
+      { id: 1, start: 3, end: 5, text: 'b', cueIndexes: [1] },
+    ];
+    const gapCues = mapTranslationsToTimeline(
+      gapped,
+      new Map([
+        [0, '甲'],
+        [1, '乙'],
+      ]),
+    );
+    expect(findCueIndexAt(gapCues, 2.5, 0)).toBe(-1);
+    expect(findCueIndexAt(gapCues, 1.9, 0)).toBe(0);
+    expect(findCueIndexAt(gapCues, 3.1, 0)).toBe(1);
   });
 });

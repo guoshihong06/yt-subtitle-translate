@@ -7,7 +7,7 @@ Chrome Manifest V3 扩展：
 1. **YouTube 字幕**：在观看**有字幕**的外语视频时，把字幕翻译成**简体中文**，叠在画面上并与播放进度同步（可预翻整轨）。
 2. **网页双语对照**：在普通网页保留原文，并在段落下方显示译文（观感克制、可开关；需你授权网站访问）。
 
-当前版本：**0.8.6**  
+当前版本：**0.8.9**  
 许可：[MIT License](./LICENSE)（Copyright © 2026 Shihong Guo）
 
 目前没有账号系统，也没有云端字幕缓存，这是有意的：翻译默认在本机完成；只有你主动改用高级设置时，才会把文本发到你自己配置的 API。
@@ -83,7 +83,7 @@ npm run build
 
 | 字段 | 说明 |
 | --- | --- |
-| API Base URL | OpenAI 兼容根路径，如 `https://api.deepseek.com/v1` |
+| API Base URL | OpenAI 兼容根路径，如 `https://api.deepseek.com/v1`（只填域名时也会自动补 `/v1/chat/completions`） |
 | 模型 | 如 `deepseek-chat` / `gpt-4o-mini` |
 | API Key | 仅存于 `chrome.storage.local`（**不是保险箱**） |
 

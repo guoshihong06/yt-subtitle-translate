@@ -3,7 +3,14 @@ import type { DisplayCue, Sentence } from '@/shared/types';
 
 export interface TimelineOptions {
   minCueDisplayMs?: number;
+  /**
+   * @deprecated No longer used for temporal splitting. Overlay wraps with CSS.
+   * Kept optional so older call sites do not break.
+   */
   maxLineChars?: number;
+  /**
+   * @deprecated No longer used for temporal splitting. Overlay wraps with CSS.
+   */
   maxDisplayLines?: number;
   /** Seconds to open a cue early (display lead). Applied in findCueIndexAt. */
   displayLeadSec?: number;
@@ -16,12 +23,11 @@ export interface TimelineOptions {
   pendingDisplay?: 'source' | 'blank';
 }
 
-const SPLIT_PUNCT = /(?<=[，,、；;：:.!?。！？…])/;
-
 /**
- * Map one translated sentence onto the source time range.
- * Segments are fitted inside [start, end] so min-duration padding cannot
- * push later sentences later (that caused audible "Chinese after English").
+ * Map each source sentence onto exactly one display cue for its natural
+ * [start, end] window. Do not chop by character count — the overlay wraps
+ * with CSS. Overlaps are resolved by shrinking the previous cue's end to
+ * the next start (never delaying later cues).
  */
 export function mapTranslationsToTimeline(
   sentences: Sentence[],
@@ -29,8 +35,6 @@ export function mapTranslationsToTimeline(
   options: TimelineOptions = {},
 ): DisplayCue[] {
   const minMs = options.minCueDisplayMs ?? DEFAULTS.minCueDisplayMs;
-  const maxLineChars = options.maxLineChars ?? DEFAULTS.maxLineChars;
-  const maxLines = options.maxDisplayLines ?? DEFAULTS.maxDisplayLines;
   const pendingDisplay = options.pendingDisplay ?? 'source';
   const get =
     translations instanceof Map
@@ -44,96 +48,19 @@ export function mapTranslationsToTimeline(
     const primary = (
       translated ?? (pendingDisplay === 'blank' ? '' : s.text)
     ).trim();
-    const segments = splitForDisplay(primary, maxLineChars, maxLines);
-    const totalChars = segments.reduce((n, t) => n + Math.max(t.length, 1), 0);
-    // Keep the natural spoken window; never invent overflow past s.end.
-    const span = Math.max(s.end - s.start, 0.05);
-    let cursor = s.start;
-
-    for (let i = 0; i < segments.length; i++) {
-      const ratio = Math.max(segments[i].length, 1) / totalChars;
-      let end: number;
-      if (i === segments.length - 1) {
-        end = s.start + span;
-      } else {
-        end = cursor + span * ratio;
-        // Soft floor inside the sentence only — borrow from later segments,
-        // do not extend past s.end.
-        const remainingSegs = segments.length - i;
-        const minDur = Math.min(minMs / 1000, span / remainingSegs);
-        if (end - cursor < minDur) {
-          end = Math.min(cursor + minDur, s.start + span);
-        }
-      }
-      if (end < cursor) end = cursor;
-      raw.push({
-        id: raw.length,
-        start: cursor,
-        end,
-        text: segments[i],
-        original: translated != null ? s.text : undefined,
-        sentenceId: s.id,
-        pending: translated == null,
-      });
-      cursor = end;
-    }
+    const end = Math.max(s.end, s.start + 0.05);
+    raw.push({
+      id: raw.length,
+      start: s.start,
+      end,
+      text: primary,
+      original: translated != null ? s.text : undefined,
+      sentenceId: s.id,
+      pending: translated == null,
+    });
   }
 
   return resolveOverlaps(raw, minMs / 1000);
-}
-
-function splitForDisplay(
-  text: string,
-  maxLineChars: number,
-  maxLines: number,
-): string[] {
-  if (text.length <= maxLineChars * maxLines && !/\n/.test(text)) {
-    if (text.length <= maxLineChars) return [text];
-  }
-
-  const byPunct = text
-    .split(SPLIT_PUNCT)
-    .map((p) => p.trim())
-    .filter(Boolean);
-
-  const chunks: string[] = [];
-  let buf = '';
-  for (const part of byPunct.length > 1 ? byPunct : [text]) {
-    if (!buf) {
-      buf = part;
-      continue;
-    }
-    if ((buf + part).length <= maxLineChars) {
-      buf += part;
-    } else {
-      chunks.push(buf);
-      buf = part;
-    }
-  }
-  if (buf) chunks.push(buf);
-
-  // Hard wrap leftover long chunks
-  const hard: string[] = [];
-  for (const c of chunks) {
-    if (c.length <= maxLineChars) {
-      hard.push(c);
-      continue;
-    }
-    for (let i = 0; i < c.length; i += maxLineChars) {
-      hard.push(c.slice(i, i + maxLineChars));
-    }
-  }
-
-  if (hard.length <= maxLines) return hard;
-
-  // Collapse into maxLines by merging proportionally
-  const out: string[] = Array.from({ length: maxLines }, () => '');
-  const per = Math.ceil(hard.length / maxLines);
-  for (let i = 0; i < hard.length; i++) {
-    const bucket = Math.min(Math.floor(i / per), maxLines - 1);
-    out[bucket] = out[bucket] ? `${out[bucket]}${hard[i]}` : hard[i];
-  }
-  return out.filter(Boolean);
 }
 
 /**
@@ -169,8 +96,11 @@ function resolveOverlaps(cues: DisplayCue[], minDur: number): DisplayCue[] {
  * Find display cue index for currentTime.
  * With leadSec > 0, a cue becomes active leadSec seconds before its start
  * (still ends at cue.end). If the lead window overlaps the previous cue,
- * prefer the later cue so the next translation appears slightly early
- * instead of lingering on the previous line.
+ * prefer the later cue so the next line appears slightly early instead of
+ * lingering on the previous sentence.
+ *
+ * Once currentTime >= cue.end and no later cue has started (or entered its
+ * lead window), returns -1 so the overlay clears immediately.
  */
 export function findCueIndexAt(
   cues: DisplayCue[],
@@ -216,7 +146,8 @@ export function findCueIndexAt(
     const c = cues[from];
     if (time >= c.start - lead && time < c.end) return from;
   }
-  // Or lead/overlap on a previous cue when time fell in a tiny gap.
+  // Or lead/overlap on a previous cue when time fell in a tiny gap —
+  // never past that cue's end.
   if (hi >= 0) {
     const c = cues[hi];
     if (time >= c.start - lead && time < c.end) return hi;

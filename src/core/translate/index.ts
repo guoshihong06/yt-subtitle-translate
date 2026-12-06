@@ -13,6 +13,10 @@ export {
 } from './prompt';
 export {
   OpenAICompatibleTranslator,
+  normalizeChatCompletionsUrl,
+  describeApiEndpoint,
+  looksLikeHtmlBody,
+  apiHostOriginPattern,
   type OpenAICompatibleConfig,
 } from './openaiCompatible';
 export {

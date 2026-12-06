@@ -1,9 +1,16 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   EXTENSION_NAME,
   EXTENSION_VERSION,
 } from '@/shared/constants';
 import type { ExtensionSettings, TranslateChannel } from '@/shared/types';
+import {
+  buildApiOriginPermission,
+  optionsStatusClassName,
+  optionsStatusRole,
+  type OptionsStatus,
+  type OptionsStatusKind,
+} from './optionsFeedback';
 
 const empty: ExtensionSettings = {
   enabled: true,
@@ -43,7 +50,20 @@ export function OptionsApp() {
   const [settings, setSettings] = useState<ExtensionSettings>(empty);
   const [glossaryText, setGlossaryText] = useState('');
   const [cacheLabel, setCacheLabel] = useState('—');
-  const [msg, setMsg] = useState('');
+  const [status, setStatus] = useState<OptionsStatus | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const inlineStatusRef = useRef<HTMLDivElement | null>(null);
+
+  const publish = useCallback((kind: OptionsStatusKind, text: string) => {
+    setStatus({ kind, text });
+    queueMicrotask(() => {
+      inlineStatusRef.current?.scrollIntoView({
+        block: 'nearest',
+        behavior: 'smooth',
+      });
+    });
+  }, []);
 
   const refresh = useCallback(async () => {
     const res = await chrome.runtime.sendMessage({ type: 'GET_SETTINGS' });
@@ -64,62 +84,205 @@ export function OptionsApp() {
     void refresh();
   }, [refresh]);
 
+  /**
+   * Must not await anything before permissions.request — awaiting contains()
+   * drops the user gesture and Chrome silently refuses the dialog.
+   * request() itself returns true immediately when already granted.
+   */
+  function requestApiOrigin(apiBaseUrl: string): Promise<boolean> {
+    const built = buildApiOriginPermission(apiBaseUrl);
+    if (!built.ok) {
+      publish('error', built.error);
+      return Promise.resolve(false);
+    }
+    try {
+      return chrome.permissions
+        .request({ origins: built.origins })
+        .then((granted) => {
+          if (!granted) {
+            publish(
+              'error',
+              '未获得 API 域名访问权限，请允许访问后再保存。未保存为可用状态。',
+            );
+            return false;
+          }
+          return true;
+        })
+        .catch((err: unknown) => {
+          publish(
+            'error',
+            err instanceof Error
+              ? `申请权限失败：${err.message}`
+              : '申请 API 域名权限失败',
+          );
+          return false;
+        });
+    } catch (err) {
+      publish(
+        'error',
+        err instanceof Error
+          ? `申请权限失败：${err.message}`
+          : '申请 API 域名权限失败',
+      );
+      return Promise.resolve(false);
+    }
+  }
+
   async function saveChannel(channel: TranslateChannel): Promise<void> {
-    const res = await chrome.runtime.sendMessage({
-      type: 'SET_SETTINGS',
-      payload: { translateChannel: channel },
-    });
-    if (res?.settings) setSettings(res.settings);
-    setMsg(
-      channel === 'basic'
-        ? '已切换为基础版（无需 API Key）'
-        : '已切换为高级设置（需配置 API）',
-    );
+    try {
+      const res = await chrome.runtime.sendMessage({
+        type: 'SET_SETTINGS',
+        payload: { translateChannel: channel },
+      });
+      if (res?.settings) setSettings(res.settings);
+      publish(
+        'success',
+        channel === 'basic'
+          ? '已切换为基础版（无需 API Key）'
+          : '已切换为高级设置（需配置 API）',
+      );
+    } catch (err) {
+      publish(
+        'error',
+        err instanceof Error ? err.message : '切换渠道失败',
+      );
+    }
   }
 
   async function saveApi(): Promise<void> {
-    setMsg('保存中…');
-    const res = await chrome.runtime.sendMessage({
-      type: 'SET_SETTINGS',
-      payload: {
-        translateChannel: 'advanced',
-        apiBaseUrl: settings.apiBaseUrl.trim(),
-        apiModel: settings.apiModel.trim(),
-        apiKey: settings.apiKey,
-      },
-    });
-    if (res?.ok) {
-      setMsg(
-        '已保存到 chrome.storage.local（不是保险箱），并切换为高级设置。若弹出权限请求，请允许访问翻译 API 域名。',
+    const apiBaseUrl = settings.apiBaseUrl.trim();
+    const apiModel = settings.apiModel.trim();
+    const apiKey = settings.apiKey;
+    if (!apiBaseUrl || !apiModel || !apiKey.trim()) {
+      publish('error', '请填写 API Base URL、模型和 API Key');
+      return;
+    }
+
+    setSaving(true);
+    publish('info', '保存中…');
+    try {
+      // First await in this click path MUST be permissions.request.
+      const permitted = await requestApiOrigin(apiBaseUrl);
+      if (!permitted) return;
+
+      const res = await chrome.runtime.sendMessage({
+        type: 'SET_SETTINGS',
+        payload: {
+          translateChannel: 'advanced',
+          apiBaseUrl,
+          apiModel,
+          apiKey,
+        },
+      });
+      if (res?.ok) {
+        if (res.settings) setSettings(res.settings);
+        if (res.apiPermissionOk === false) {
+          publish(
+            'error',
+            '设置已写入，但扩展仍缺少该 API 域名权限。请再次点击保存并在弹窗中允许访问。',
+          );
+        } else {
+          publish(
+            'success',
+            '已保存并启用高级设置。地址可填 https://你的域名 或 …/v1；扩展会自动补全 /v1/chat/completions。',
+          );
+        }
+      } else {
+        publish('error', res?.error ?? '保存失败');
+      }
+    } catch (err) {
+      publish(
+        'error',
+        err instanceof Error ? `保存失败：${err.message}` : '保存失败',
       );
-      if (res.settings) setSettings(res.settings);
-    } else {
-      setMsg(res?.error ?? '保存失败');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function testApi(): Promise<void> {
+    const apiBaseUrl = settings.apiBaseUrl.trim();
+    const apiModel = settings.apiModel.trim();
+    const apiKey = settings.apiKey;
+    if (!apiBaseUrl || !apiModel || !apiKey.trim()) {
+      publish('error', '请先填写 API Base URL、模型和 API Key');
+      return;
+    }
+
+    setTesting(true);
+    publish('info', '测试连接中…');
+    try {
+      const permitted = await requestApiOrigin(apiBaseUrl);
+      if (!permitted) return;
+      const res = await chrome.runtime.sendMessage({
+        type: 'TEST_API',
+        payload: { apiBaseUrl, apiModel, apiKey },
+      });
+      if (res?.ok) {
+        publish('success', res.detail ?? '连接成功');
+      } else {
+        publish('error', res?.error ?? '测试失败');
+      }
+    } catch (err) {
+      publish(
+        'error',
+        err instanceof Error ? `测试失败：${err.message}` : '测试失败',
+      );
+    } finally {
+      setTesting(false);
     }
   }
 
   async function saveGlossary(): Promise<void> {
-    const glossary = textToGlossary(glossaryText);
-    const res = await chrome.runtime.sendMessage({
-      type: 'SET_SETTINGS',
-      payload: { glossary },
-    });
-    setMsg(
-      res?.ok
-        ? '术语表已保存（主要在高级设置中生效；基础版无法同等应用）'
-        : '术语表保存失败',
-    );
-    if (res?.settings) setSettings(res.settings);
+    try {
+      const glossary = textToGlossary(glossaryText);
+      const res = await chrome.runtime.sendMessage({
+        type: 'SET_SETTINGS',
+        payload: { glossary },
+      });
+      if (res?.ok) {
+        publish(
+          'success',
+          '术语表已保存（主要在高级设置中生效；基础版无法同等应用）',
+        );
+      } else {
+        publish('error', '术语表保存失败');
+      }
+      if (res?.settings) setSettings(res.settings);
+    } catch (err) {
+      publish(
+        'error',
+        err instanceof Error ? err.message : '术语表保存失败',
+      );
+    }
   }
 
   async function clearCache(): Promise<void> {
-    await chrome.runtime.sendMessage({ type: 'CLEAR_CACHE' });
-    setMsg('已请求清空缓存');
-    await refresh();
+    try {
+      await chrome.runtime.sendMessage({ type: 'CLEAR_CACHE' });
+      publish('success', '已请求清空缓存');
+      await refresh();
+    } catch (err) {
+      publish(
+        'error',
+        err instanceof Error ? err.message : '清空缓存失败',
+      );
+    }
   }
 
   return (
     <div className="options">
+      {status ? (
+        <div className="options__status-banner" aria-live="polite">
+          <p
+            className={optionsStatusClassName(status.kind)}
+            role={optionsStatusRole(status.kind)}
+          >
+            {status.text}
+          </p>
+        </div>
+      ) : null}
+
       <header className="options__header">
         <div className="ytst-row" style={{ justifyContent: 'space-between' }}>
           <h1>{EXTENSION_NAME}</h1>
@@ -165,6 +328,7 @@ export function OptionsApp() {
           <h2>高级设置 · API 配置</h2>
           <p className="ytst-hint">
             仅在「高级设置」渠道生效。Key 存于 chrome.storage.local（不是保险箱）。
+            Base URL 可填站点根地址或带 /v1 的地址；不要填成普通网页首页。保存时会申请该域名的访问权限。
           </p>
         </div>
         <label className="ytst-field">
@@ -208,10 +372,29 @@ export function OptionsApp() {
           <button
             type="button"
             className="ytst-btn ytst-btn--primary"
+            disabled={saving || testing}
             onClick={() => void saveApi()}
           >
-            保存并启用高级设置
+            {saving ? '保存中…' : '保存并启用高级设置'}
           </button>
+          <button
+            type="button"
+            className="ytst-btn ytst-btn--secondary"
+            disabled={saving || testing}
+            onClick={() => void testApi()}
+          >
+            {testing ? '测试中…' : '测试连接'}
+          </button>
+        </div>
+        <div ref={inlineStatusRef} className="options__inline-status">
+          {status ? (
+            <p
+              className={optionsStatusClassName(status.kind)}
+              role={optionsStatusRole(status.kind)}
+            >
+              {status.text}
+            </p>
+          ) : null}
         </div>
       </section>
 
@@ -240,7 +423,6 @@ export function OptionsApp() {
         </div>
       </section>
 
-
       <section className="ytst-section">
         <div className="ytst-section-head">
           <h2>网页双语对照</h2>
@@ -267,8 +449,6 @@ export function OptionsApp() {
           </button>
         </div>
       </section>
-
-      {msg ? <p className="ytst-toast" role="status">{msg}</p> : null}
     </div>
   );
 }

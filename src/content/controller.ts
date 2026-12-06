@@ -18,6 +18,7 @@ import {
   loadSettings,
   saveSettings,
 } from '@/core/storage';
+import { sanitizeOverlayError } from '@/shared/userFacing';
 import {
   ADVANCED_TRANSLATOR_SERVICE_ID,
   BASIC_TRANSLATOR_MODEL_ID,
@@ -537,37 +538,50 @@ export class ContentController {
 
   /**
    * Live-translate one visible caption line (Immersive-like degraded path).
-   * Never paints English onto the overlay while translation is enabled —
-   * that was the main "opened translation but still English" failure mode.
+   * Empty text = native caption cleared — drop the overlay immediately so the
+   * previous sentence cannot linger. Never paints English while translation
+   * is enabled. A late result updates the existing cue in place (same window)
+   * or is cache-only; it must not open a fresh multi-second window from "now".
    */
   private async onDomCaptionLine(text: string): Promise<void> {
-    const line = text.trim();
-    if (!line) return;
-    const startedAt = this.video?.currentTime ?? 0;
-    const paintWindow = (body: string, pending: boolean, at: number) => [
-      {
-        id: 0,
-        start: Math.max(0, at - 0.2),
-        end: at + 3.5,
-        text: body,
-        pending,
-      },
-    ];
-
     if (!this.settings?.enabled) {
       // Translation off: leave native CC alone (we already un-hid it).
       return;
     }
 
+    const line = text.trim();
+    if (!line) {
+      // Native caption gone — invalidate in-flight work and clear overlay.
+      this.domTranslateSeq += 1;
+      this.displayCues = [];
+      this.overlay.setCues([]);
+      return;
+    }
+
+    const startedAt = this.video?.currentTime ?? 0;
+    // Hold until the next native line or a clear replaces this cue list.
+    // Do not use a short fixed end that outlives the speaker after a late paint.
+    const holdEnd = startedAt + 600;
+    const paintHeld = (body: string, pending: boolean) => [
+      {
+        id: 0,
+        start: Math.max(0, startedAt - 0.05),
+        end: holdEnd,
+        text: body,
+        pending,
+      },
+    ];
+
     const cached = this.domLineCache.get(line);
     if (cached) {
-      this.displayCues = paintWindow(cached, false, startedAt);
+      this.domTranslateSeq += 1; // cancel any older in-flight line
+      this.displayCues = paintHeld(cached, false);
       this.overlay.setCues(this.displayCues);
       return;
     }
 
-    // Clear English from overlay immediately; fill in Chinese when ready.
-    this.displayCues = paintWindow('', true, startedAt);
+    // Switch immediately (blank pending); fill Chinese when ready.
+    this.displayCues = paintHeld('', true);
     this.overlay.setCues(this.displayCues);
 
     const seq = ++this.domTranslateSeq;
@@ -598,17 +612,18 @@ export class ContentController {
         if (first != null) this.domLineCache.delete(first);
       }
       const now = this.video?.currentTime ?? startedAt;
-      // Late result: cache only — do not paint an earlier line as "current".
+      // Too late for this spoken line — cache only, do not re-open a window.
       if (
         !shouldApplyLateTranslation({
           startedAt,
           currentTime: now,
-          maxAgeSec: 2.5,
+          maxAgeSec: 1.8,
         })
       ) {
         return;
       }
-      this.displayCues = paintWindow(zh, false, now);
+      // Same capture window — swap text in place; do not restart from `now`.
+      this.displayCues = paintHeld(zh, false);
       this.overlay.setCues(this.displayCues);
     } catch (err) {
       if (seq !== this.domTranslateSeq) return;
@@ -817,14 +832,25 @@ export class ContentController {
         void this.onTranslateProgress(map);
       },
       onError: (err) => {
-        if (err.code === 'quota') this.setStatus('quota_exceeded', err.message);
-        else if (err.code === 'need_download')
+        const notice = sanitizeOverlayError(err.message);
+        if (err.code === 'quota') {
+          this.setStatus('quota_exceeded', err.message);
+          this.showOverlayNotice(notice || '额度不足');
+        } else if (err.code === 'need_download') {
           this.setStatus('need_model_download', err.message);
-        else if (err.code === 'downloading')
+          this.showOverlayNotice('请在扩展弹窗点击「下载浏览器翻译模型」');
+        } else if (err.code === 'downloading') {
           this.setStatus('downloading_model', err.message);
-        else if (err.code === 'unavailable')
+        } else if (err.code === 'unavailable') {
           this.setStatus('translator_unavailable', err.message);
-        else this.setStatus('translate_failed', err.message);
+          this.showOverlayNotice(notice || '浏览器翻译不可用');
+        } else if (err.code === 'auth') {
+          this.setStatus('translate_failed', err.message);
+          this.showOverlayNotice(notice || 'API 鉴权或权限失败，请打开扩展设置检查');
+        } else {
+          this.setStatus('translate_failed', err.message);
+          this.showOverlayNotice(notice || '翻译失败，请打开扩展弹窗查看详情');
+        }
       },
     });
     this.scheduler.setSentences(this.sentences);

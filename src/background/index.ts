@@ -1,6 +1,7 @@
 import {
   OpenAICompatibleTranslator,
   TranslateError,
+  apiHostOriginPattern,
 } from '@/core/translate';
 import {
   cacheStats,
@@ -103,8 +104,11 @@ async function handleMessage(
       const patch = (message as { payload?: Partial<ExtensionSettings> })
         .payload;
       const next = await saveSettings(patch ?? {});
+      // Do NOT chrome.permissions.request here — SW has no user gesture.
+      // Options/popup must request the API origin before calling SET_SETTINGS.
+      let apiPermissionOk = true;
       if (next.translateChannel === 'advanced' && next.apiBaseUrl) {
-        await ensureHostPermission(next.apiBaseUrl);
+        apiPermissionOk = await hasHostPermission(next.apiBaseUrl);
       }
       await chrome.runtime
         .sendMessage({
@@ -117,7 +121,12 @@ async function handleMessage(
       if (next.pageBilingualEnabled) {
         await injectPageBilingualIntoOpenTabs();
       }
-      return { ok: true, settings: next, redacted: redactSettings(next) };
+      return {
+        ok: true,
+        settings: next,
+        redacted: redactSettings(next),
+        apiPermissionOk,
+      };
     }
     case 'GET_STATE': {
       const tab = await resolveYoutubeTab(sender.tab?.id);
@@ -190,11 +199,18 @@ async function handleMessage(
       return { ok: true, stats };
     }
     case 'REQUEST_HOST_PERMISSION': {
+      // Check-only. chrome.permissions.request must run in popup/options (user gesture).
       const url = (message as { payload?: { origin?: string } }).payload
         ?.origin;
       if (!url) return { ok: false, error: 'missing origin' };
-      const granted = await ensureHostPermission(url);
-      return { ok: granted };
+      const granted = await hasHostPermission(url);
+      return {
+        ok: granted,
+        granted,
+        error: granted
+          ? undefined
+          : '缺少 API 域名访问权限，请在设置页重新保存并允许访问',
+      };
     }
     case 'INJECT_PAGE_BILINGUAL': {
       const tabId = (message as { payload?: { tabId?: number } }).payload?.tabId;
@@ -235,6 +251,12 @@ async function handleMessage(
       if (enabled) await injectPageBilingualIntoOpenTabs();
       return { ok: true, settings: next, redacted: redactSettings(next) };
     }
+    case 'TEST_API':
+      return testAdvancedApi(message as { payload?: {
+        apiBaseUrl?: string;
+        apiModel?: string;
+        apiKey?: string;
+      } });
     case 'EXPORT_CAPTIONS':
     case 'SELECT_TRACK':
     case 'RETRANSLATE_SENTENCE':
@@ -316,7 +338,15 @@ async function translateBatch(message: TranslateBatchMessage): Promise<unknown> 
     };
   }
 
-  await ensureHostPermission(p.apiBaseUrl);
+  if (!(await hasHostPermission(p.apiBaseUrl))) {
+    return {
+      type: 'TRANSLATE_BATCH_RESULT',
+      ok: false,
+      error: '缺少 API 域名访问权限，请在设置页重新保存并允许访问',
+      errorCode: 'auth',
+      requestId: message.requestId,
+    };
+  }
 
   const translator = new OpenAICompatibleTranslator({
     baseUrl: p.apiBaseUrl,
@@ -510,25 +540,60 @@ async function broadcastToYoutubeTabs(message: unknown): Promise<void> {
   }
 }
 
-async function ensureHostPermission(apiBaseUrl: string): Promise<boolean> {
+/** Check only — never request from the service worker (needs a user gesture). */
+async function hasHostPermission(apiBaseUrl: string): Promise<boolean> {
   try {
-    const origin = originPattern(apiBaseUrl);
+    const origin = apiHostOriginPattern(apiBaseUrl);
     if (!origin) return false;
-    const already = await chrome.permissions.contains({ origins: [origin] });
-    if (already) return true;
-    return await chrome.permissions.request({ origins: [origin] });
+    return await chrome.permissions.contains({ origins: [origin] });
   } catch {
     return false;
   }
 }
 
-function originPattern(apiBaseUrl: string): string | null {
+async function testAdvancedApi(message: {
+  payload?: { apiBaseUrl?: string; apiModel?: string; apiKey?: string };
+}): Promise<unknown> {
+  const apiBaseUrl = message.payload?.apiBaseUrl?.trim() ?? '';
+  const apiModel = message.payload?.apiModel?.trim() ?? '';
+  const apiKey = message.payload?.apiKey ?? '';
+  if (!apiBaseUrl || !apiModel || !apiKey.trim()) {
+    return {
+      ok: false,
+      error: '请先填写 API Base URL、模型和 API Key',
+      errorCode: 'auth',
+    };
+  }
+  if (!(await hasHostPermission(apiBaseUrl))) {
+    return {
+      ok: false,
+      error: '缺少 API 域名访问权限，请先点击「保存并启用高级设置」并允许访问',
+      errorCode: 'auth',
+    };
+  }
+  const translator = new OpenAICompatibleTranslator({
+    baseUrl: apiBaseUrl,
+    model: apiModel,
+    apiKey,
+    timeoutMs: 20_000,
+  });
   try {
-    const u = new URL(apiBaseUrl);
-    if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
-    return `${u.protocol}//${u.host}/*`;
-  } catch {
-    return null;
+    const items = await translator.translate({
+      items: [{ id: 0, text: 'ping' }],
+      targetLang: 'zh-CN',
+    });
+    const sample = items[0]?.text?.trim() ?? '';
+    return {
+      ok: true,
+      // Never echo the key; short translated sample only.
+      detail: sample ? `连接成功，试译：${sample.slice(0, 40)}` : '连接成功',
+    };
+  } catch (err) {
+    const te =
+      err instanceof TranslateError
+        ? err
+        : new TranslateError(err instanceof Error ? err.message : 'error');
+    return { ok: false, error: te.message, errorCode: te.code };
   }
 }
 
