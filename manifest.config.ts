@@ -6,7 +6,7 @@ export default defineManifest({
   name: '字幕与网页翻译',
   description:
     'YouTube 字幕翻译 + 网页双语对照：基础版用浏览器内置 Translator API，高级版用 OpenAI 兼容大模型',
-  version: '0.8.5',
+  version: '0.8.6',
   action: {
     default_popup: 'src/popup/index.html',
     default_title: '字幕与网页翻译',

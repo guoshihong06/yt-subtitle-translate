@@ -8,6 +8,7 @@ import {
 import { mapTranslationsToTimeline } from '@/core/timeline';
 import {
   TranslateScheduler,
+  shouldApplyLateTranslation,
   type Translator,
 } from '@/core/translate';
 import {
@@ -36,13 +37,12 @@ import type {
 } from '@/shared/types';
 import { InjectBridge } from './bridge';
 import { observeDomCaptions } from './domFallback';
-import { downloadJson, downloadText } from './export';
+import { downloadJson } from './export';
 import {
   hideNativeCaptions,
   showNativeCaptions,
   SubtitleOverlay,
 } from './overlay/subtitleOverlay';
-import { SubtitlePanel } from './panel/subtitlePanel';
 
 interface PlayerStatePayload {
   videoId?: string;
@@ -102,7 +102,6 @@ class BackgroundTranslator implements Translator {
 export class ContentController {
   private bridge = new InjectBridge();
   private overlay = new SubtitleOverlay();
-  private panel = new SubtitlePanel();
   private settings: ExtensionSettings | null = null;
   private status: ExtensionStatus = 'idle';
   private statusDetail = '';
@@ -155,40 +154,6 @@ export class ContentController {
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== 'local' || !changes.settings_v1) return;
       void this.onSettingsChanged();
-    });
-
-    this.panel.mount(document.documentElement, {
-      onSeek: (t) => {
-        if (this.video) this.video.currentTime = t;
-      },
-      onCopy: async (text) => {
-        try {
-          await navigator.clipboard.writeText(text);
-        } catch {
-          /* ignore */
-        }
-      },
-      onExportSrt: () => {
-        if (this.sentences.length === 0) return;
-        const body = this.panel.buildSrt(this.displayCues);
-        if (!body.trim()) return;
-        downloadText(
-          `${this.videoId ?? 'captions'}.srt`,
-          body,
-          'application/x-subrip',
-        );
-      },
-      onExportTxt: () => {
-        if (this.sentences.length === 0) return;
-        const body = this.panel.buildTxt();
-        if (!body.trim()) return;
-        downloadText(
-          `${this.videoId ?? 'captions'}.txt`,
-          body,
-          'text/plain',
-        );
-      },
-      onRetranslate: (id) => void this.retranslate(id),
     });
 
     this.overlay.setOnPositionChange((bottomPx) => {
@@ -379,7 +344,6 @@ export class ContentController {
     this.domTranslateSeq += 1;
     this.domLineCache.clear();
     this.overlay.setCues([]);
-    this.panel.setData([], new Map());
   }
 
   private attachToPlayer(): void {
@@ -390,6 +354,10 @@ export class ContentController {
       'video.html5-main-video, #movie_player video, video',
     ) as HTMLVideoElement | null;
     this.video = video;
+    if (video) {
+      video.removeEventListener('seeked', this.onVideoSeeked);
+      video.addEventListener('seeked', this.onVideoSeeked);
+    }
     if (container) {
       this.overlay.mount(container);
       this.overlay.setVideo(video);
@@ -575,14 +543,16 @@ export class ContentController {
   private async onDomCaptionLine(text: string): Promise<void> {
     const line = text.trim();
     if (!line) return;
-    const t = this.video?.currentTime ?? 0;
-    const window = {
-      id: 0,
-      start: Math.max(0, t - 0.2),
-      end: t + 3.5,
-      text: '',
-      pending: true as boolean,
-    };
+    const startedAt = this.video?.currentTime ?? 0;
+    const paintWindow = (body: string, pending: boolean, at: number) => [
+      {
+        id: 0,
+        start: Math.max(0, at - 0.2),
+        end: at + 3.5,
+        text: body,
+        pending,
+      },
+    ];
 
     if (!this.settings?.enabled) {
       // Translation off: leave native CC alone (we already un-hid it).
@@ -591,13 +561,13 @@ export class ContentController {
 
     const cached = this.domLineCache.get(line);
     if (cached) {
-      this.displayCues = [{ ...window, text: cached, pending: false }];
+      this.displayCues = paintWindow(cached, false, startedAt);
       this.overlay.setCues(this.displayCues);
       return;
     }
 
     // Clear English from overlay immediately; fill in Chinese when ready.
-    this.displayCues = [window];
+    this.displayCues = paintWindow('', true, startedAt);
     this.overlay.setCues(this.displayCues);
 
     const seq = ++this.domTranslateSeq;
@@ -627,7 +597,18 @@ export class ContentController {
         const first = this.domLineCache.keys().next().value;
         if (first != null) this.domLineCache.delete(first);
       }
-      this.displayCues = [{ ...window, text: zh, pending: false }];
+      const now = this.video?.currentTime ?? startedAt;
+      // Late result: cache only — do not paint an earlier line as "current".
+      if (
+        !shouldApplyLateTranslation({
+          startedAt,
+          currentTime: now,
+          maxAgeSec: 2.5,
+        })
+      ) {
+        return;
+      }
+      this.displayCues = paintWindow(zh, false, now);
       this.overlay.setCues(this.displayCues);
     } catch (err) {
       if (seq !== this.domTranslateSeq) return;
@@ -692,7 +673,6 @@ export class ContentController {
         (d) => ({ ...d, pending: false, original: undefined }),
       );
       this.overlay.setCues(this.displayCues);
-      this.panel.setData(sentences, translations);
       this.publishState();
       return;
     }
@@ -703,7 +683,6 @@ export class ContentController {
     this.scheduler?.stop();
     this.scheduler = null;
     this.rebuildDisplay();
-    this.panel.setData(sentences, new Map());
 
     await this.hydrateCacheAndTranslate(track);
   }
@@ -849,14 +828,16 @@ export class ContentController {
       },
     });
     this.scheduler.setSentences(this.sentences);
-
-    this.video?.addEventListener('seeked', () => {
-      const t = this.video?.currentTime ?? 0;
-      this.panel.setPlayhead(t);
-      this.scheduler?.setPlayhead(t);
-    });
     this.startPlayheadTicker();
   }
+
+  /** Seek: clear stale overlay timing + retarget translate queue. */
+  private onVideoSeeked = (): void => {
+    const t = this.video?.currentTime ?? 0;
+    // Overlay already listens to seeked; force a cue rebuild from current map.
+    this.rebuildDisplay();
+    this.scheduler?.onSeek(t);
+  };
 
   /** Keep translate queue aligned to the live playhead (not only on seek). */
   private startPlayheadTicker(): void {
@@ -864,7 +845,6 @@ export class ContentController {
     this.playheadTimer = window.setInterval(() => {
       if (!this.video) return;
       const t = this.video.currentTime;
-      this.panel.setPlayhead(t);
       if (!this.scheduler || this.video.paused) return;
       this.scheduler.setPlayhead(t);
     }, 400);
@@ -879,7 +859,6 @@ export class ContentController {
 
   private async onTranslateProgress(map: Map<number, string>): Promise<void> {
     this.rebuildDisplay(map);
-    this.panel.setData(this.sentences, map);
     if (map.size >= this.sentences.length) this.setStatus('ready');
     else this.setStatus('translating');
 
@@ -1006,7 +985,6 @@ export class ContentController {
   private setStatus(status: ExtensionStatus, detail = ''): void {
     this.status = status;
     this.statusDetail = detail || STATUS_LABELS[status] || status;
-    this.panel.setStatus(this.status, this.statusDetail);
     this.publishState();
   }
 

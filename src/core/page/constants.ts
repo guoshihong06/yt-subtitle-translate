@@ -159,9 +159,7 @@ export const YOUTUBE_EXCLUDE_CLOSEST = [
   '.ytp-caption-window-container',
   '.caption-window',
   '#ytst-overlay-root',
-  '#ytst-panel-root',
   '.ytst-overlay',
-  '.ytst-panel',
   `[${PAGE_TRANSLATION_ATTR}]`,
   `.${PAGE_TRANSLATION_CLASS}`,
 ].join(', ');

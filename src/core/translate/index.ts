@@ -21,6 +21,15 @@ export {
   type SchedulerMeta,
 } from './scheduler';
 export {
+  buildTranslateQueueIds,
+  classifySentenceForTranslate,
+  isCueRelevantAt,
+  scoreSentenceForTranslate,
+  shouldApplyLateTranslation,
+  type SyncPolicyOptions,
+  type TranslateBucket,
+} from './syncPolicy';
+export {
   ChromeBuiltinTranslator,
   checkTranslatorAvailability,
   countCachedChromeTranslators,
