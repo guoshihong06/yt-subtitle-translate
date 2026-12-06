@@ -41,5 +41,13 @@
   },
   "allowScripts": {
     "esbuild@0.25.12": true
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/guoshihong06/yt-subtitle-translate.git"
+  },
+  "homepage": "https://github.com/guoshihong06/yt-subtitle-translate",
+  "bugs": {
+    "url": "https://github.com/guoshihong06/yt-subtitle-translate/issues"
   }
 }
