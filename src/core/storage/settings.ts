@@ -5,6 +5,7 @@ const STORAGE_KEY = 'settings_v1';
 
 export const DEFAULT_SETTINGS: ExtensionSettings = {
   enabled: DEFAULTS.enabled,
+  pageBilingualEnabled: DEFAULTS.pageBilingualEnabled,
   translateChannel: DEFAULTS.translateChannel,
   targetLang: DEFAULTS.targetLang,
   bilingual: DEFAULTS.bilingual,
@@ -21,7 +22,7 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
 export function mergeSettings(
   partial?: Partial<ExtensionSettings> | null,
 ): ExtensionSettings {
-  return {
+  const merged: ExtensionSettings = {
     ...DEFAULT_SETTINGS,
     ...partial,
     translateChannel:
@@ -31,6 +32,12 @@ export function mergeSettings(
       ...(partial?.glossary ?? {}),
     },
   };
+  // Coerce booleans after spread so omitted fields keep defaults / prior values
+  // when callers pass a full object (saveSettings always does).
+  merged.enabled = Boolean(merged.enabled);
+  merged.bilingual = Boolean(merged.bilingual);
+  merged.pageBilingualEnabled = Boolean(merged.pageBilingualEnabled);
+  return merged;
 }
 
 export async function loadSettings(): Promise<ExtensionSettings> {

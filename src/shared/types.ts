@@ -78,6 +78,8 @@ export interface ExtensionSettings {
   apiKey: string;
   glossary: Record<string, string>;
   preferredTrackKey?: string;
+  /** Webpage bilingual reading (原文 + 译文). Default off. */
+  pageBilingualEnabled: boolean;
 }
 
 export interface RuntimeStateSnapshot {
@@ -114,7 +116,10 @@ export type RuntimeMessageType =
   | 'ENSURE_TRANSLATOR_MODEL'
   | 'TRANSLATOR_DOWNLOAD_PROGRESS'
   | 'GET_TRANSLATOR_AVAILABILITY'
-  | 'RETRY_TRANSLATE';
+  | 'RETRY_TRANSLATE'
+  | 'ENABLE_PAGE_BILINGUAL'
+  | 'INJECT_PAGE_BILINGUAL'
+  | 'REQUEST_PAGE_PERMISSION';
 
 export interface RuntimeMessageBase {
   type: RuntimeMessageType;

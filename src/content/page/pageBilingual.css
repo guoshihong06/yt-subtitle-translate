@@ -1,0 +1,46 @@
+/**
+ * Page bilingual typography — calm, readable, own design.
+ * Original stays untouched; translation sits under the paragraph.
+ */
+.ytst-page-bilingual-host {
+  /* marker class only */
+}
+
+span.ytst-page-translation,
+.ytst-page-translation {
+  display: block;
+  margin: 0.4em 0 0.15em;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #4b5563;
+  font-weight: 400;
+  font-size: 0.96em;
+  line-height: 1.7;
+  letter-spacing: 0.01em;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ytst-page-translation[data-status='pending'] {
+  color: #9ca3af;
+  font-style: normal;
+  opacity: 0.85;
+}
+
+.ytst-page-translation[data-status='error'] {
+  color: #92400e;
+  font-size: 0.9em;
+}
+
+@media (prefers-color-scheme: dark) {
+  .ytst-page-translation {
+    color: #d1d5db;
+  }
+  .ytst-page-translation[data-status='pending'] {
+    color: #9ca3af;
+  }
+  .ytst-page-translation[data-status='error'] {
+    color: #fbbf24;
+  }
+}

@@ -1,9 +1,9 @@
 {
   "name": "yt-subtitle-translate",
-  "version": "0.7.9",
+  "version": "0.8.0",
   "private": true,
   "type": "module",
-  "description": "YouTube 字幕翻译：基础版 Chrome Translator API + 高级版 LLM",
+  "description": "字幕与网页翻译：YouTube 字幕预翻 + 网页双语对照（基础版 Chrome Translator API / 高级版 LLM）",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

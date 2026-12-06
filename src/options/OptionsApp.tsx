@@ -7,6 +7,7 @@ import type { ExtensionSettings, TranslateChannel } from '@/shared/types';
 
 const empty: ExtensionSettings = {
   enabled: true,
+  pageBilingualEnabled: false,
   translateChannel: 'basic',
   targetLang: 'zh-CN',
   bilingual: false,
@@ -125,7 +126,7 @@ export function OptionsApp() {
           <span className="ytst-version">v{EXTENSION_VERSION}</span>
         </div>
         <p className="options__lede">
-          配置翻译渠道、大模型 API 与术语表。基础版开箱即用；高级设置适合需要术语一致性或自定义模型的场景。
+          配置翻译渠道、大模型 API 与术语表。支持 YouTube 字幕与网页双语对照。基础版开箱即用；高级设置适合需要术语一致性或自定义模型的场景。
         </p>
       </header>
 

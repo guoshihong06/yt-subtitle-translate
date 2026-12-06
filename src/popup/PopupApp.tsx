@@ -15,6 +15,7 @@ import { trackKey } from '@/core/captions';
 
 const emptySettings: ExtensionSettings = {
   enabled: true,
+  pageBilingualEnabled: false,
   translateChannel: 'basic',
   targetLang: 'zh-CN',
   bilingual: false,
@@ -35,6 +36,7 @@ export function PopupApp() {
   const [downloadMsg, setDownloadMsg] = useState('');
   const [downloadPct, setDownloadPct] = useState<number | null>(null);
   const [detectError, setDetectError] = useState('');
+  const [pageMsg, setPageMsg] = useState('');
 
   const refreshSettings = useCallback(async () => {
     const s = await chrome.runtime.sendMessage({ type: 'GET_SETTINGS' });
@@ -171,6 +173,77 @@ export function PopupApp() {
     ? state.statusDetail || STATUS_LABELS[state.status] || state.status
     : detectError || '未检测到 YouTube 标签页，请先打开一个 YouTube 视频页面，再点击插件图标';
 
+
+  async function setPageBilingual(on: boolean) {
+    setPageMsg('');
+    if (!on) {
+      await patch({ pageBilingualEnabled: false });
+      setPageMsg('已关闭网页双语对照');
+      return;
+    }
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    const url = tab?.url ?? '';
+    let origin: string | null = null;
+    try {
+      const u = new URL(url);
+      if (u.protocol === 'http:' || u.protocol === 'https:') {
+        origin = `${u.protocol}//${u.host}/*`;
+      }
+    } catch {
+      /* ignore */
+    }
+    if (!origin) {
+      setPageMsg('请先打开一个普通网页（http/https），再开启网页双语');
+      return;
+    }
+    if (/youtube\.com|youtu\.be/i.test(origin)) {
+      setPageMsg('YouTube 请用上方「字幕显示」；网页双语不在油管观看页启用，以免抢字幕');
+      return;
+    }
+    try {
+      const granted = await chrome.permissions.request({ origins: [origin] });
+      if (!granted) {
+        setPageMsg('未获得网站访问权限，无法启用网页双语');
+        return;
+      }
+    } catch (err) {
+      setPageMsg(err instanceof Error ? err.message : '权限请求失败');
+      return;
+    }
+    await patch({ pageBilingualEnabled: true });
+    if (tab?.id != null) {
+      await chrome.runtime.sendMessage({
+        type: 'INJECT_PAGE_BILINGUAL',
+        payload: { tabId: tab.id },
+      });
+    }
+    setPageMsg('已启用：当前网站将在原文下方显示译文（刷新页面后也会生效）');
+  }
+
+  async function grantAllHttpsForPage() {
+    setPageMsg('');
+    try {
+      const granted = await chrome.permissions.request({
+        origins: ['https://*/*', 'http://*/*'],
+      });
+      if (!granted) {
+        setPageMsg('未授予全部网站权限');
+        return;
+      }
+      await patch({ pageBilingualEnabled: true });
+      setPageMsg('已授权常见网站，并开启网页双语（新开页面需刷新一次）');
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (tab?.id != null) {
+        await chrome.runtime.sendMessage({
+          type: 'INJECT_PAGE_BILINGUAL',
+          payload: { tabId: tab.id },
+        });
+      }
+    } catch (err) {
+      setPageMsg(err instanceof Error ? err.message : '权限请求失败');
+    }
+  }
+
   const channel: TranslateChannel = settings.translateChannel ?? 'basic';
   const showDownload =
     channel === 'basic' &&
@@ -199,7 +272,7 @@ export function PopupApp() {
       <header className="popup__header">
         <div>
           <h1>{EXTENSION_NAME}</h1>
-          <p className="ytst-subtitle">把 YouTube 字幕译成简体中文并叠在画面上</p>
+          <p className="ytst-subtitle">YouTube 字幕预翻 · 网页双语对照</p>
         </div>
         <span className="ytst-version">v{EXTENSION_VERSION}</span>
       </header>
@@ -345,7 +418,39 @@ export function PopupApp() {
         </div>
       </section>
 
+      
       <section className="ytst-section">
+        <div className="ytst-section-head">
+          <h2 className="ytst-section-title">网页双语对照</h2>
+          <p className="ytst-hint">
+            在普通网页保留原文，并在段落下方显示译文。默认关闭；开启时会申请当前网站权限。YouTube 观看页仍只用字幕模式。
+          </p>
+        </div>
+        <div className="ytst-field-list">
+          <label className="ytst-row">
+            <span className="ytst-label">启用网页双语</span>
+            <span className="ytst-switch">
+              <input
+                type="checkbox"
+                checked={Boolean(settings.pageBilingualEnabled)}
+                onChange={(e) => void setPageBilingual(e.target.checked)}
+                aria-label="启用网页双语对照"
+              />
+              <span className="ytst-switch__track" />
+            </span>
+          </label>
+          <button
+            type="button"
+            className="ytst-btn ytst-btn--secondary ytst-btn--block"
+            onClick={() => void grantAllHttpsForPage()}
+          >
+            授权全部网站并开启
+          </button>
+          {pageMsg ? <p className="ytst-hint">{pageMsg}</p> : null}
+        </div>
+      </section>
+
+<section className="ytst-section">
         <div className="ytst-section-head">
           <h2 className="ytst-section-title">源字幕轨道</h2>
         </div>

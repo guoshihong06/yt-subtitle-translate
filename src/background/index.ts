@@ -96,6 +96,10 @@ async function handleMessage(
         })
         .catch(() => undefined);
       await broadcastToYoutubeTabs({ type: 'SETTINGS_UPDATED' });
+      await broadcastToPageTabs({ type: 'SETTINGS_UPDATED' });
+      if (next.pageBilingualEnabled) {
+        await injectPageBilingualIntoOpenTabs();
+      }
       return { ok: true, settings: next, redacted: redactSettings(next) };
     }
     case 'GET_STATE': {
@@ -166,6 +170,45 @@ async function handleMessage(
       if (!url) return { ok: false, error: 'missing origin' };
       const granted = await ensureHostPermission(url);
       return { ok: granted };
+    }
+    case 'INJECT_PAGE_BILINGUAL': {
+      const tabId = (message as { payload?: { tabId?: number } }).payload?.tabId;
+      if (tabId == null) return { ok: false, error: 'missing tabId' };
+      const ok = await ensurePageBilingualScript(tabId);
+      if (ok) {
+        void chrome.tabs
+          .sendMessage(tabId, { type: 'PAGE_BILINGUAL_REFRESH' })
+          .catch(() => undefined);
+      }
+      return { ok };
+    }
+    case 'REQUEST_PAGE_PERMISSION': {
+      const origin = (message as { payload?: { origin?: string } }).payload
+        ?.origin;
+      if (!origin) return { ok: false, error: 'missing origin' };
+      try {
+        const already = await chrome.permissions.contains({
+          origins: [origin],
+        });
+        if (already) return { ok: true, granted: true };
+        // Must be called from a user-gesture context (popup). SW fallback may fail.
+        const granted = await chrome.permissions.request({ origins: [origin] });
+        return { ok: granted, granted };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : 'permission failed',
+        };
+      }
+    }
+    case 'ENABLE_PAGE_BILINGUAL': {
+      const enabled = Boolean(
+        (message as { payload?: { enabled?: boolean } }).payload?.enabled,
+      );
+      const next = await saveSettings({ pageBilingualEnabled: enabled });
+      await broadcastToPageTabs({ type: 'SETTINGS_UPDATED' });
+      if (enabled) await injectPageBilingualIntoOpenTabs();
+      return { ok: true, settings: next, redacted: redactSettings(next) };
     }
     case 'EXPORT_CAPTIONS':
     case 'SELECT_TRACK':
@@ -461,5 +504,65 @@ function originPattern(apiBaseUrl: string): string | null {
     return `${u.protocol}//${u.host}/*`;
   } catch {
     return null;
+  }
+}
+
+async function ensurePageBilingualScript(tabId: number): Promise<boolean> {
+  try {
+    const res = (await chrome.tabs.sendMessage(tabId, { type: 'PING' })) as
+      | { ok?: boolean; pageBilingual?: boolean }
+      | undefined;
+    if (res?.ok && res.pageBilingual) return true;
+  } catch {
+    /* inject below */
+  }
+  try {
+    const manifest = chrome.runtime.getManifest();
+    const pageCs = (manifest.content_scripts ?? []).find((cs) =>
+      (cs.js ?? []).some(
+        (file) => file.includes('content/page') || file.includes('page/index'),
+      ),
+    );
+    const cs =
+      pageCs ??
+      (manifest.content_scripts ?? []).find((c) =>
+        (c.exclude_matches ?? []).some((m) => m.includes('youtube')),
+      );
+    if (!cs?.js?.length) {
+      console.warn(`[${EXTENSION_NAME}] page bilingual script not in manifest`);
+      return false;
+    }
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      files: cs.js,
+      world: 'ISOLATED',
+    });
+    return true;
+  } catch (err) {
+    console.warn(`[${EXTENSION_NAME}] page inject failed`, err);
+    return false;
+  }
+}
+
+async function injectPageBilingualIntoOpenTabs(): Promise<void> {
+  const tabs = await chrome.tabs.query({});
+  for (const tab of tabs) {
+    if (tab.id == null || !tab.url) continue;
+    if (!/^https?:/i.test(tab.url)) continue;
+    if (/youtube\.com|youtu\.be/i.test(tab.url)) continue;
+    await ensurePageBilingualScript(tab.id);
+    void chrome.tabs
+      .sendMessage(tab.id, { type: 'PAGE_BILINGUAL_REFRESH' })
+      .catch(() => undefined);
+  }
+}
+
+async function broadcastToPageTabs(message: unknown): Promise<void> {
+  const tabs = await chrome.tabs.query({});
+  for (const tab of tabs) {
+    if (tab.id == null || !tab.url) continue;
+    if (!/^https?:/i.test(tab.url)) continue;
+    if (/youtube\.com|youtu\.be/i.test(tab.url)) continue;
+    void chrome.tabs.sendMessage(tab.id, message).catch(() => undefined);
   }
 }

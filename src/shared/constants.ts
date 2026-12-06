@@ -1,8 +1,8 @@
 /** Extension display name */
-export const EXTENSION_NAME = 'YouTube 字幕翻译';
+export const EXTENSION_NAME = '字幕与网页翻译';
 
 /** Semver (keep in sync with package.json / manifest) */
-export const EXTENSION_VERSION = '0.7.9';
+export const EXTENSION_VERSION = '0.8.0';
 
 /** postMessage channel marker between MAIN-world inject and content script */
 /** Chrome match patterns for YouTube pages (tabs.query + content_scripts) */
@@ -31,6 +31,8 @@ export const DEFAULTS = {
   targetLang: 'zh-CN',
   bilingual: false,
   enabled: true,
+  /** Webpage bilingual: off until the user opts in */
+  pageBilingualEnabled: false,
   /** First-time default: browser built-in, no API key */
   translateChannel: 'basic' as const,
   fontSize: 20,

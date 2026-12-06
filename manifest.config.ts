@@ -3,13 +3,13 @@ import { YOUTUBE_URL_PATTERNS } from './src/shared/constants';
 
 export default defineManifest({
   manifest_version: 3,
-  name: 'YouTube 字幕翻译',
+  name: '字幕与网页翻译',
   description:
-    'YouTube 字幕翻译：基础版用浏览器内置 Translator API，高级版用 OpenAI 兼容大模型',
-  version: '0.7.9',
+    'YouTube 字幕翻译 + 网页双语对照：基础版用浏览器内置 Translator API，高级版用 OpenAI 兼容大模型',
+  version: '0.8.0',
   action: {
     default_popup: 'src/popup/index.html',
-    default_title: 'YouTube 字幕翻译',
+    default_title: '字幕与网页翻译',
   },
   options_ui: {
     page: 'src/options/index.html',
@@ -23,6 +23,7 @@ export default defineManifest({
   host_permissions: [...YOUTUBE_URL_PATTERNS],
   optional_host_permissions: [
     'https://*/*',
+    'http://*/*',
     'http://127.0.0.1/*',
     'http://localhost/*',
   ],
@@ -37,6 +38,19 @@ export default defineManifest({
       js: ['src/inject/index.iife.ts'],
       run_at: 'document_start',
       world: 'MAIN',
+    },
+    {
+      // Runs only after the user grants optional host permission for that origin.
+      matches: ['https://*/*', 'http://*/*'],
+      js: ['src/content/page/index.ts'],
+      run_at: 'document_idle',
+      exclude_matches: [
+        'https://www.youtube.com/*',
+        'https://youtube.com/*',
+        'https://m.youtube.com/*',
+        'https://*.youtube.com/*',
+        'https://youtu.be/*',
+      ],
     },
   ],
 });
